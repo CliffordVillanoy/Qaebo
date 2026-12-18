@@ -1,6 +1,6 @@
 # SPEC-002 CI result note
 
-Status: workflows written, not yet run on GitHub (no green run yet). Owner: Dev Ops chat.
+Status: CI green on PR #2 (merged as `ab64677`). Release workflow ran green once manually (run 50310459598); notices and release notes added afterwards, see the release row. Owner: Dev Ops chat.
 
 ## Workflows
 
@@ -13,29 +13,33 @@ Status: workflows written, not yet run on GitHub (no green run yet). Owner: Dev 
 
 | Job | Command | When | Last green run |
 |---|---|---|---|
-| ui | `npm run build` then `node --test` in `app/ui` (not `npm test`: its `test/` path argument fails on Node 24) | every run | none yet |
-| rust | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` in `app/src-tauri` | every run | none yet |
-| audit | `npm audit --audit-level=high` in `app`; `cargo audit` in `app/src-tauri` | PR and manual only | none yet |
-| release / windows | audit gate, `npx tauri build --bundles nsis`, `sha256sum`, `npm sbom`, `cargo cyclonedx` | manual or tag only | none yet |
+| ui | `npm run build` then `node --test` in `app/ui` (not `npm test`: its `test/` path argument fails on Node 24) | every run | 50308406325 (PR #2) |
+| rust | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` in `app/src-tauri` | every run | 50308406325 (PR #2) |
+| audit | `npm audit --audit-level=high` in `app`; `cargo audit` in `app/src-tauri` | PR and manual only | 50308406325 (PR #2) |
+| release / windows | audit gate, `npx tauri build --bundles nsis`, `cargo cyclonedx`, `npm sbom`, `cargo about generate about.hbs`, release notes from `git log`, `sha256sum` | manual or tag only | 50310459598 (without notices and release notes) |
 
-Release artifact `qaebo-windows` holds: the NSIS installer (per user, unsigned), `SHA256SUMS`, `sbom-npm.cdx.json`, `sbom-cargo.cdx.json`. Retention 7 days. The workflow does not publish a release page (owner decision).
+Release artifact `qaebo-windows` holds: the NSIS installer (per user, unsigned), `THIRD-PARTY-NOTICES.txt`, `RELEASE_NOTES.md`, `sbom-npm.cdx.json`, `sbom-cargo.cdx.json` and `SHA256SUMS` (hashes of the other five files). Retention 7 days. The workflow does not publish a release page (owner decision).
+
+- **Notices:** `cargo about` reads `app/src-tauri/about.toml` (accepted licences, Windows target only) and `about.hbs`. It fails if a shipped crate uses a licence not on the list. The npm side ships no packages (the Tauri CLI is a build tool). Qaebo itself is MIT (see `LICENSE`); `Cargo.toml` has `publish = false` so cargo-about skips it.
+- **Release notes:** version from `tauri.conf.json`, commit, an unsigned-installer note, and the commits since the previous `v*` tag (last 30 commits if there is no tag).
 
 ## Free-tier choices (limits checked on docs.github.com, 2026-12-18)
 
 - Free plan: $12 of included compute (about 2,000 Linux minutes, private repos only) and 500 MB artifact and package storage; cache is a separate 10 GB per repo. Standard runners are free in public repos. Windows costs about 1.7x Linux on private repos.
 - Repo is public, so minutes are not the limit; the design still holds if it goes private: Linux for every-push jobs, Windows only on manual or tag.
 - `concurrency` cancels superseded runs. Rust and npm caches are on. Artifact retention is 7 days. All actions are pinned to commit SHAs. Workflow token is read-only.
+- Measured: CI run 50308406325 took about 4 minutes on Linux; release run 50310459598 took about 5m40s on Windows.
 
-## Baseline before the first run (local, Windows)
+## Found on the first runs
 
-- `cargo clippy -D warnings`: pass. `cargo test`: pass (4 tests). `npm audit`: 0 vulnerabilities. `npm test` in `app/ui`: build passes on a clean clone.
-- `cargo fmt --check`: **fails** in `build.rs`, `src/lib.rs`, `src/sidecar.rs`, `src/main.rs`, `src/bin/llama_stub.rs`, `tests/sidecar.rs`. The rust job stays red until the coding chat runs `cargo fmt`.
+- `npm test` failed on Node 24 (path argument `test/`); CI uses `node --test` directly.
+- `cargo fmt --check` failed on 6 files; formatted in `8c443aa`.
+- `actions/checkout` works on this repo's SHA-256 object format.
+- `cargo audit` reports 3 allowed "unmaintained" warnings; they do not fail the job.
 
 ## Not covered yet
 
 - TypeScript lint and format (ESLint, Prettier, `tsc` strict): no config in the repo.
 - Playwright E2E with mocked IPC and Tauri WebDriver: no tests yet.
-- Integration with fault injection, policy corpus in CI: not written yet.
-- Third-party licence notices and release notes in the release job.
-- The Linux `cargo` run and the Windows build are untested until the first GitHub run.
-- Not checked: whether `actions/checkout` handles this repo's SHA-256 object format (the first run settles it).
+- Integration with fault injection and the policy corpus in CI: not written yet.
+- The installer itself is not installed or smoke-tested in CI.
