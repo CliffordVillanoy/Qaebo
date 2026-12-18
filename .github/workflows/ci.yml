@@ -1,0 +1,85 @@
+name: CI
+
+# Free-tier rules (SPEC-002): lint and unit tests on every push/PR; audits only on PR and manual runs;
+# no Windows runners here; old runs on the same ref are cancelled; docs/design-only changes skip CI.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['docs/**', 'design/**', 'assets/**', 'work/**', '**/*.md']
+  pull_request:
+    paths-ignore: ['docs/**', 'design/**', 'assets/**', 'work/**', '**/*.md']
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ui:
+    name: UI build and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      # `npm test` passes `test/` as a path, which Node 24 rejects; bare `node --test` finds test/*.test.mjs.
+      - name: Build and test
+        working-directory: app/ui
+        run: |
+          npm run build
+          node --test
+
+  rust:
+    name: Rust fmt, clippy, test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      # tauri::generate_context! needs ../ui/dist to exist at compile time
+      - name: Build UI
+        working-directory: app/ui
+        run: npm run build
+      - name: Install Tauri system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: app/src-tauri
+      - name: Format
+        working-directory: app/src-tauri
+        run: cargo fmt --check
+      - name: Clippy
+        working-directory: app/src-tauri
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Test
+        working-directory: app/src-tauri
+        run: cargo test
+
+  audit:
+    name: Dependency audit
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: npm audit
+        working-directory: app
+        run: npm audit --audit-level=high
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-audit
+      - name: cargo audit
+        working-directory: app/src-tauri
+        run: cargo audit

@@ -51,7 +51,10 @@ impl Sidecar {
 
     /// True when the health endpoint answers 200 to this sidecar's token.
     pub fn is_healthy(&mut self) -> bool {
-        matches!(get_status(self.port, HEALTH_PATH, Some(&self.token)), Some(200))
+        matches!(
+            get_status(self.port, HEALTH_PATH, Some(&self.token)),
+            Some(200)
+        )
     }
 
     pub fn stop(&mut self) {
@@ -74,7 +77,8 @@ pub fn get_status(port: u16, path: &str, token: Option<&str>) -> Option<u16> {
     stream.set_read_timeout(Some(IO_TIMEOUT)).ok()?;
     stream.set_write_timeout(Some(IO_TIMEOUT)).ok()?;
     let auth = token.map_or(String::new(), |t| format!("Authorization: Bearer {t}\r\n"));
-    let request = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n{auth}Connection: close\r\n\r\n");
+    let request =
+        format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n{auth}Connection: close\r\n\r\n");
     stream.write_all(request.as_bytes()).ok()?;
     let mut response = Vec::new();
     stream.read_to_end(&mut response).ok()?;
@@ -84,8 +88,12 @@ pub fn get_status(port: u16, path: &str, token: Option<&str>) -> Option<u16> {
 
 /// Asks the OS for a free port, then releases it. shortcut: small race before the sidecar binds it.
 fn free_loopback_port() -> Result<u16, String> {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|error| format!("no free port: {error}"))?;
-    let port = listener.local_addr().map_err(|error| error.to_string())?.port();
+    let listener =
+        TcpListener::bind(("127.0.0.1", 0)).map_err(|error| format!("no free port: {error}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|error| error.to_string())?
+        .port();
     Ok(port)
 }
 

@@ -1,4 +1,4 @@
-use app_lib::sidecar::{get_status, Sidecar};
+use app_lib::sidecar::{Sidecar, get_status};
 use std::path::Path;
 
 fn stub() -> &'static Path {
@@ -17,7 +17,10 @@ fn starts_reports_healthy_and_stops() {
 fn rejects_requests_without_the_token() {
     let mut sidecar = Sidecar::start(stub()).expect("stub should start");
     assert_eq!(get_status(sidecar.port(), "/health", None), Some(401));
-    assert_eq!(get_status(sidecar.port(), "/health", Some("wrong")), Some(401));
+    assert_eq!(
+        get_status(sidecar.port(), "/health", Some("wrong")),
+        Some(401)
+    );
     sidecar.stop();
 }
 
