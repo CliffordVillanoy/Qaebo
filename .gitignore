@@ -1,0 +1,19 @@
+# Local data (user data, models, notes, logs) - never commit
+data/
+logs/
+*.log
+
+# Dependencies and build output
+node_modules/
+app/ui/dist/
+app/src-tauri/target/
+
+# Work-in-progress assets and spike output
+app/assets-src/
+app/spike/
+.playwright-mcp/
+
+# OS and editor
+Thumbs.db
+.DS_Store
+.vscode/
