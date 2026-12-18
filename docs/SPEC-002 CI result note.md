@@ -13,7 +13,7 @@ Status: workflows written, not yet run on GitHub (no green run yet). Owner: Dev 
 
 | Job | Command | When | Last green run |
 |---|---|---|---|
-| ui | `npm test` in `app/ui` (build, then `node --test`) | every run | none yet |
+| ui | `npm run build` then `node --test` in `app/ui` (not `npm test`: its `test/` path argument fails on Node 24) | every run | none yet |
 | rust | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` in `app/src-tauri` | every run | none yet |
 | audit | `npm audit --audit-level=high` in `app`; `cargo audit` in `app/src-tauri` | PR and manual only | none yet |
 | release / windows | audit gate, `npx tauri build --bundles nsis`, `sha256sum`, `npm sbom`, `cargo cyclonedx` | manual or tag only | none yet |

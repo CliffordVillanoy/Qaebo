@@ -27,9 +27,12 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+      # `npm test` passes `test/` as a path, which Node 24 rejects; bare `node --test` finds test/*.test.mjs.
       - name: Build and test
         working-directory: app/ui
-        run: npm test
+        run: |
+          npm run build
+          node --test
 
   rust:
     name: Rust fmt, clippy, test
