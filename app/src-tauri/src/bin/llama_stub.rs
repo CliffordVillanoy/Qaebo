@@ -35,8 +35,16 @@ fn main() {
             }
         }
         let is_health = request_line.starts_with("GET /health ");
-        let status = if is_health && authorised { "200 OK" } else { "401 Unauthorized" };
-        let body = if status.starts_with("200") { "{\"status\":\"ok\"}" } else { "{}" };
+        let status = if is_health && authorised {
+            "200 OK"
+        } else {
+            "401 Unauthorized"
+        };
+        let body = if status.starts_with("200") {
+            "{\"status\":\"ok\"}"
+        } else {
+            "{}"
+        };
         let response = format!(
             "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
