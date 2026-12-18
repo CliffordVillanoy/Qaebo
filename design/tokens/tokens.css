@@ -1,0 +1,44 @@
+/* Qaebo design tokens (UI plan v3, section 5). Light and dark from one set via light-dark(). */
+:root {
+  color-scheme: light dark;
+  --color-bg: light-dark(#F7F9FC, #0B1B33);
+  --color-surface: light-dark(#FFFFFF, #122544);
+  --color-text: light-dark(#1B2433, #E8EEF7);
+  --color-text-muted: light-dark(#5B6678, #9AA7BB);
+  --color-primary: light-dark(#0052A8, #8FB4EE);
+  --color-primary-pressed: light-dark(#073E81, #B4CCF5);
+  --color-on-primary: light-dark(#FFFFFF, #0B1B33);
+  --color-success: light-dark(#067647, #4ADE80);
+  --color-warning: light-dark(#B54708, #FBBF24);
+  --color-error: light-dark(#B42318, #FF8A80);
+  --color-divider: light-dark(#E3E8F0, #4A6491);
+  --color-control-border: light-dark(#6B778C, #6B86B8);
+  --color-focus: light-dark(#0052A8, #FFFFFF);
+  /* derived, non-text surfaces */
+  --color-hover: light-dark(#EEF3FA, #1A3158);
+  --color-selected: light-dark(#E3EDFA, #1D3A68);
+  --color-desktop: light-dark(#D5DCE8, #060F1E);
+  --color-taskbar: light-dark(#EDF0F6, #0A1526);
+  --shadow-panel: 0 8px 28px light-dark(rgb(11 27 51 / .18), rgb(0 0 0 / .5));
+  --shadow-popover: 0 4px 14px light-dark(rgb(11 27 51 / .16), rgb(0 0 0 / .45));
+
+  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --text-caption: 12px; --text-body-s: 14px; --text-body: 16px; --text-section: 20px; --text-screen: 24px; --text-hero: 32px;
+  --weight-regular: 400; --weight-semibold: 600;
+
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-6: 24px; --space-8: 32px;
+  --radius-s: 8px; --radius-m: 12px; --radius-l: 16px; --radius-pill: 999px;
+  --target: 36px; --target-primary: 40px;
+
+  --dur-fast: 120ms; --dur-base: 200ms; --dur-slow: 300ms; --dur-fade: 150ms; --dur-loop: 1.6s;
+  --move: 12px;
+  --ease-out: cubic-bezier(.2,.8,.2,1); --ease-in: cubic-bezier(.4,0,1,1); --ease-in-out: cubic-bezier(.65,0,.35,1);
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+
+/* Reduce Motion: Windows setting, or manual override (data-motion="reduce"); "full" forces motion on. */
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) { --dur-fast: 0ms; --dur-base: 100ms; --dur-slow: 100ms; --dur-fade: 100ms; --dur-loop: 0s; --move: 0px; }
+}
+:root[data-motion="reduce"] { --dur-fast: 0ms; --dur-base: 100ms; --dur-slow: 100ms; --dur-fade: 100ms; --dur-loop: 0s; --move: 0px; }
