@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-setting-all"
+description = "Enables the setting_all command without any pre-configured scope."
+commands.allow = ["setting_all"]
+
+[[permission]]
+identifier = "deny-setting-all"
+description = "Denies the setting_all command without any pre-configured scope."
+commands.deny = ["setting_all"]

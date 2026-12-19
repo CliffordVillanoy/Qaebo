@@ -1,10 +1,10 @@
-// Notes: list, search, edit in place (owner decision, plan v26). Stored in localStorage here; .md files in the notes folder in the product.
+// Notes: list, search, edit in place (owner decision, plan v26). Stored as .md files in the notes folder by the core (SPEC-005).
 import { h, icon } from './dom.js';
 import type { UiHost } from './tasks.js';
 import { DATA_DIR } from './paths.js';
+import { storage, makeSync } from './storageapi.js';
 
 export interface Note { id: number; title: string; body: string; at: number; gone?: boolean }
-const KEY = 'qaebo-proto-notes';
 const DAY = 864e5;
 let seq = 4;
 let list: Note[] = [];
@@ -16,9 +16,18 @@ function seed(): Note[] {
     { id: 3, title: 'Staging data', body: 'Refresh happens Thursdays. Ask before running destructive tests.', at: n - 7 * DAY },
     { id: 4, title: 'Release 2.4.1 notes', body: 'Build 318. Known issue: slow invoice export on large accounts.', at: n - 13 * DAY }];
 }
-try { list = JSON.parse(localStorage.getItem(KEY) ?? 'null') ?? seed(); } catch { list = seed(); }
+// In the desktop app the list starts empty and is loaded from storage; the sample notes are for a plain browser only.
+list = storage.available ? [] : seed();
 seq = Math.max(4, ...list.map((x) => x.id));
-const store = () => { try { localStorage.setItem(KEY, JSON.stringify(list)); } catch { /* storage unavailable */ } };
+const sync = makeSync<Note>({ save: (n) => storage.noteSave(n), remove: (id) => storage.noteDelete(id), clean: (n) => ({ ...n, gone: !!n.gone }) });
+const store = () => { void sync.flush(list); };
+
+/** Loads the saved notes (desktop app). */
+export async function loadNotes(): Promise<void> {
+  const res = await storage.noteList();
+  if (!res.ok) return;
+  list = res.value; sync.baseline(list); seq = Math.max(0, ...list.map((x) => x.id));
+}
 const live = () => list.filter((x) => !x.gone).sort((a, b) => b.at - a.at);
 const slug = (t: string) => (t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'note').slice(0, 40);
 /** Notes live under the project folder (storage rule), not a separate D: folder. */

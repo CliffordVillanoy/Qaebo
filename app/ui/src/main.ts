@@ -6,6 +6,7 @@ import { Mascot, MASCOT_STATES, type MascotState } from './mascot.js';
 import { Chat } from './chat.js';
 import { Onboarding } from './onboarding.js';
 import { Focus } from './focus.js';
+import { loadAll } from './persist.js';
 
 apply();
 
@@ -45,6 +46,9 @@ const chat = new Chat(mascot, {
   // closed notch: a nudge is never shown, only a quiet dot
   hintWhileClosed: () => setBadge('hint'),
 }, focus);
+// Saved data (SPEC-005): load it, and offer Repair when it is unreadable. Before the first folder is confirmed there is nothing to load.
+void loadAll().then((status) => { if (status === 'needs_repair') chat.showError('repair'); });
+void chat.loadHistory();
 const ob = new Onboarding(mascot, () => ob.hide(() => { mascot.set('greeting'); mascotBtn.focus(); }));
 // Notch mode: Menu and Settings sit in the upper right corner of the open notch, also during a work shift
 const corner = h('div', { class: 'ncorner' },
