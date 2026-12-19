@@ -26,6 +26,7 @@ Release artifact `qaebo-windows` holds: the NSIS installer (per user, unsigned),
 ## Approval
 
 - Owner wording relayed by the PM chat: "I approved the CI push". The owner also approved each step in the Dev Ops chat (hold lifted with "push now"; "set up the CI workflows now"; "Push branch and PR"; squash-merge of PR #2 and PR #3; "yes, add the portable zip to release.yml").
+- Owner wording relayed by the PM chat for PR #4 (portable zip, squash-merged as `dffb14d`): "Yes, I approved the PR merge".
 
 ## Free-tier choices (limits checked on docs.github.com, 2026-12-18)
 
