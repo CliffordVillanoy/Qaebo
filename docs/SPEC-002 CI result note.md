@@ -18,10 +18,14 @@ Status: CI green on PR #2 (merged as `ab64677`). Release workflow ran green once
 | audit | `npm audit --audit-level=high` in `app`; `cargo audit` in `app/src-tauri` | PR and manual only | 50308406325 (PR #2) |
 | release / windows | audit gate, `npx tauri build --bundles nsis`, `cargo cyclonedx`, `npm sbom`, `cargo about generate about.hbs`, release notes from `git log`, `sha256sum` | manual or tag only | 50310459598 (without notices and release notes) |
 
-Release artifact `qaebo-windows` holds: the NSIS installer (per user, unsigned), `THIRD-PARTY-NOTICES.txt`, `RELEASE_NOTES.md`, `sbom-npm.cdx.json`, `sbom-cargo.cdx.json` and `SHA256SUMS` (hashes of the other five files). Retention 7 days. The workflow does not publish a release page (owner decision).
+Release artifact `qaebo-windows` holds: the NSIS installer (per user, unsigned), the portable zip `Qaebo_<version>_x64-portable.zip` (`Qaebo.exe`, `LICENSE`, `THIRD-PARTY-NOTICES.txt`), `THIRD-PARTY-NOTICES.txt`, `RELEASE_NOTES.md`, `sbom-npm.cdx.json`, `sbom-cargo.cdx.json` and `SHA256SUMS` (hashes of every other file, so every download has a published SHA-256). Retention 7 days. The workflow does not publish a release page (owner decision).
 
 - **Notices:** `cargo about` reads `app/src-tauri/about.toml` (accepted licences, Windows target only) and `about.hbs`. It fails if a shipped crate uses a licence not on the list. The npm side ships no packages (the Tauri CLI is a build tool). Qaebo itself is MIT (see `LICENSE`); `Cargo.toml` has `publish = false` so cargo-about skips it.
 - **Release notes:** version from `tauri.conf.json`, commit, an unsigned-installer note, and the commits since the previous `v*` tag (last 30 commits if there is no tag).
+
+## Approval
+
+- Owner wording relayed by the PM chat: "I approved the CI push". The owner also approved each step in the Dev Ops chat (hold lifted with "push now"; "set up the CI workflows now"; "Push branch and PR"; squash-merge of PR #2 and PR #3; "yes, add the portable zip to release.yml").
 
 ## Free-tier choices (limits checked on docs.github.com, 2026-12-18)
 
@@ -42,4 +46,6 @@ Release artifact `qaebo-windows` holds: the NSIS installer (per user, unsigned),
 - TypeScript lint and format (ESLint, Prettier, `tsc` strict): no config in the repo.
 - Playwright E2E with mocked IPC and Tauri WebDriver: no tests yet.
 - Integration with fault injection and the policy corpus in CI: not written yet.
-- The installer itself is not installed or smoke-tested in CI.
+- The installer and the portable zip are not run or smoke-tested in CI.
+- Question 9 still owed: SHA-256 of the llama-server binary (b13468 CPU zip, `5706b68670a49b95b18ef7a4d2a35accc9c6d1ab8c3bf1829facec4979f3692c`) and of the models (Q10); neither is bundled or fetched in CI yet.
+- Updater key: v0.2, out of scope in SPEC-002.
