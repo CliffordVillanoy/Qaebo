@@ -1,5 +1,6 @@
 // Change brain (wireframe B0-B6). Session-only state; sizes follow the setup screen. Downloads and tests are simulated.
 import { h, icon } from './dom.js';
+import { isHeavy, isRecommended } from './modelapi.js';
 
 export type BrainId = 'quick' | 'balanced' | 'best';
 export interface BrainDef { id: BrainId; name: string; desc: string; size: string; gb: number; heavy?: boolean }
@@ -8,7 +9,8 @@ export const BRAINS: BrainDef[] = [
   { id: 'balanced', name: 'Balanced', desc: 'Good for most work', size: 'about 2.5 GB', gb: 2.5 },
   { id: 'best', name: 'Best quality', desc: 'Needs a stronger computer', size: 'about 5 GB', gb: 5, heavy: true },
 ];
-export const brainDef = (id: BrainId): BrainDef => BRAINS.find((b) => b.id === id) as BrainDef;
+// A model the user brought (not on the pinned list) has no entry: show it under the generic name.
+export const brainDef = (id: BrainId): BrainDef => BRAINS.find((b) => b.id === id) ?? { id, name: 'AI model', desc: '', size: '', gb: 0 };
 
 export const brainState = {
   current: 'balanced' as BrainId,
@@ -36,13 +38,13 @@ export function buildChangeBrain(cancel: () => void, go: (id: BrainId) => void, 
       return h('label', { class: 'bcard' }, r, h('span', { class: 'bc-rd' }, h('i')),
         h('span', { class: 'bc-tx' }, h('b', {}, b.name,
           b.id === brainState.current ? h('span', { class: 'bc-tag' }, 'In use') : brainState.downloaded.has(b.id) ? h('span', { class: 'bc-tag mu' }, 'Downloaded') : null,
-          b.id === 'balanced' ? h('span', { class: 'bc-tag good' }, 'Recommended') : null), h('span', {}, b.desc)),
+          isRecommended(b.id, b.id === 'balanced') ? h('span', { class: 'bc-tag good' }, 'Recommended') : null), h('span', {}, b.desc)),
         h('span', { class: 'bc-sz' }, b.size));
     });
     root.append(h('h2', {}, 'Change AI model'), h('p', {}, 'Pick the AI model Qaebo uses to answer. Your chats and artifacts stay.'),
       h('div', { class: 'bc', role: 'radiogroup', 'aria-label': 'AI model' }, ...cards));
     if (!have) {
-      root.append(...(def.heavy ? [note('This may run slower on this device. You can still use it.')] : []),
+      root.append(...(isHeavy(def.id, def.heavy === true) ? [note('This may run slower on this device. You can still use it.')] : []),
         h('div', { class: 'bc-meter' }, h('div', {}, h('span', {}, `Needs ${def.size}`), h('span', {}, `${FREE_GB} GB free on D:`)),
           h('div', { class: 'mt-bar' }, h('i', { style: `width:${Math.min(100, Math.round((def.gb / FREE_GB) * 100))}%` }))));
     }
@@ -85,9 +87,9 @@ export function buildChecking(id: BrainId): HTMLElement {
 }
 
 /** B5: a file that is not on the known list. */
-export function buildUnknownFile(other: () => void, use: () => void): HTMLElement {
+export function buildUnknownFile(other: () => void, use: () => void, fileName = 'my-model-q4.gguf'): HTMLElement {
   return h('div', { class: 'dlg' }, h('h2', {}, 'This file is not on the known list'),
-    h('p', {}, h('span', {}, 'Qaebo cannot confirm that '), h('b', {}, 'my-model-q4.gguf'), h('span', {}, ' is safe and complete. Only use a file from a source you trust.')),
+    h('p', {}, h('span', {}, 'Qaebo cannot confirm that '), h('b', {}, fileName), h('span', {}, ' is safe and complete. Only use a file from a source you trust.')),
     note('A damaged or changed model file can give wrong answers or stop working. Qaebo checks it with one short test before it uses it.', true),
     actions(btn('Choose another file', 'ghost', other), btn('Use it anyway', 'primary', use)));
 }
