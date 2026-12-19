@@ -722,7 +722,7 @@ These are not yet in `copy.ts`. They are frozen here as they stand. The Tauri bu
 - ob-badge good
 - btn ghost small
 - Qaebo keeps the AI model and your saved work here.
-- Browse…
+- Browse
 -  short
 - btn ghost small ob-reset
 - Use the default folder
