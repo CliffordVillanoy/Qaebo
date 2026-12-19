@@ -29,3 +29,18 @@ fn missing_executable_is_an_error() {
     let result = Sidecar::start(Path::new("does-not-exist.exe"));
     assert!(result.is_err());
 }
+
+/// Real llama-server from tools/llama/bin (not in git). Skipped when it is not on disk, e.g. in CI.
+#[test]
+fn real_llama_server_starts_without_a_model() {
+    let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/llama/bin/llama-server.exe");
+    if !real.exists() {
+        eprintln!("skipped: real llama-server not present");
+        return;
+    }
+    let mut sidecar = Sidecar::start(&real).expect("real llama-server should start");
+    assert!(sidecar.is_healthy());
+    assert_eq!(get_status(sidecar.port(), "/v1/models", None), Some(401));
+    sidecar.stop();
+    assert!(!sidecar.is_healthy());
+}
