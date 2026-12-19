@@ -1,10 +1,24 @@
+pub mod chat;
+pub mod download;
+pub mod folder_commands;
+pub mod folders;
+pub mod machine;
+pub mod manager;
+pub mod model_commands;
+pub mod models;
 pub mod sidecar;
 pub mod spike;
+pub mod storage;
 
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
+use chat::commands::*;
+use folder_commands::*;
+use manager::ModelManager;
+use model_commands::*;
 use sidecar::Sidecar;
+use storage::commands::*;
 use tauri::{LogicalSize, Manager, RunEvent};
 
 #[derive(Default)]
@@ -82,19 +96,85 @@ fn cancel_setup(app: tauri::AppHandle) {
     app.exit(0);
 }
 
+/// A folder the user confirmed earlier: open its storage now. Without folder.json nothing is created.
+fn open_remembered_storage(app: &tauri::AppHandle) {
+    if let Some(folder) = folder_commands::remembered_folder() {
+        app.state::<storage::commands::Storage>().open_at(&folder);
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // If the server path cannot be found the manager still starts; starting a model then reports the error.
+    let server = sidecar_path().unwrap_or_else(|_| PathBuf::from("llama-server.exe"));
+    let models = Arc::new(ModelManager::new(
+        folder_commands::startup_models_dir(),
+        server,
+        models::catalog(),
+    ));
+    let health = Arc::new(chat::supervisor::Shared::default());
+    chat::supervisor::start_active(Arc::clone(&models), Arc::clone(&health));
+    chat::supervisor::spawn(Arc::clone(&models), Arc::clone(&health));
     let app = tauri::Builder::default()
         .manage(SidecarSlot::default())
+        .manage(models)
+        .manage(health)
+        .manage(chat::engine::ChatEngine::default())
+        .manage(storage::commands::Storage::default())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             sidecar_start,
             sidecar_health,
             sidecar_stop,
             set_window_layout,
-            cancel_setup
+            cancel_setup,
+            model_list,
+            machine_check,
+            model_status,
+            model_download_start,
+            model_download_pause,
+            model_download_resume,
+            model_repair_download,
+            model_check,
+            model_record_repair,
+            model_import,
+            model_import_cancel,
+            model_pick_file,
+            model_accept_unknown,
+            model_discard_unknown,
+            model_switch,
+            model_self_test,
+            model_delete,
+            folder_check,
+            folder_default,
+            folder_pick,
+            folder_use,
+            storage_status,
+            storage_repair,
+            artifact_list,
+            artifact_save,
+            artifact_delete,
+            note_list,
+            note_save,
+            note_delete,
+            task_list,
+            task_save,
+            task_delete,
+            trash_empty,
+            chat_list,
+            chat_save,
+            chat_remove,
+            setting_all,
+            setting_set,
+            chat_send,
+            chat_poll,
+            chat_stop,
+            chat_health,
+            chat_restart
         ])
         .setup(|app| {
+            open_remembered_storage(app.handle());
             if spike::enabled() {
                 spike::start(app.handle());
             }
@@ -113,6 +193,7 @@ pub fn run() {
     app.run(|handle, event| {
         if let RunEvent::Exit = event {
             stop_running(&handle.state::<SidecarSlot>());
+            handle.state::<Arc<ModelManager>>().stop_all();
         }
     });
 }
