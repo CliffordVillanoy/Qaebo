@@ -190,7 +190,7 @@ export class Onboarding {
     const short = f.freeGb < need;
     const out: Node[] = [h('p', { class: 'muted' }, 'Qaebo keeps the AI model and your saved work here.'),
       h("div", { class: "ob-path" + (f.err ? " bad" : "") }, icon("folder"), h('span', { class: 'ob-path-text', title: f.path }, f.path),
-        h('button', { class: 'btn ghost small', type: 'button', onclick: () => { this.pending = this.folder; this.pickingFolder = true; this.render(); } }, 'Browse…')),
+        h('button', { class: 'btn ghost small', type: 'button', onclick: () => { this.pending = this.folder; this.pickingFolder = true; this.render(); } }, 'Browse')),
       h('div', { class: 'ob-space' + (short ? ' short' : '') },
         h('div', { class: 'progress', role: 'img', 'aria-label': `Needs about ${need} GB of ${f.freeGb} GB free` }, h('span', { class: 'progress-fill', style: `width:${Math.min(100, (need / f.freeGb) * 100)}%` })),
         h('p', { class: 'ob-desc' }, `Needs about ${need} GB · ${f.freeGb} GB free on ${f.path[0]}:`)),
