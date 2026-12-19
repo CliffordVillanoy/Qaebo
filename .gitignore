@@ -1,5 +1,6 @@
 # Local data (user data, models, notes, logs) - never commit
 data/
+tools/
 logs/
 *.log
 
