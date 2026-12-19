@@ -339,7 +339,7 @@ pub fn models_dir_for(folder: &Path) -> PathBuf {
     folder.join("models")
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))] // these checks are about Windows folders and drives
 mod tests {
     use super::*;
 

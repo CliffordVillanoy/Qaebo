@@ -93,7 +93,7 @@ pub fn download_allowed(free_bytes: u64, model_size_bytes: u64) -> bool {
     free_bytes as f64 >= model_size_bytes as f64 * HEADROOM
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))] // reads the D: drive and Windows memory numbers
 mod tests {
     use super::*;
 
