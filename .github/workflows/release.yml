@@ -72,6 +72,11 @@ jobs:
             echo "## Changes"
             git log --no-merges --pretty='- %s (%h)' $range
           } > out/RELEASE_NOTES.md
+          # Portable zip (question 9): the release exe has the UI embedded, so it runs without the installer.
+          mkdir portable
+          cp app/src-tauri/target/release/app.exe portable/Qaebo.exe
+          cp LICENSE out/THIRD-PARTY-NOTICES.txt portable/
+          powershell -NoProfile -Command "Compress-Archive -Path portable/* -DestinationPath out/Qaebo_${version}_x64-portable.zip"
           (cd out && sha256sum * > SHA256SUMS && cat SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
