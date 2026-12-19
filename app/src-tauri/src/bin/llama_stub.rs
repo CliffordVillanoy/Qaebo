@@ -4,7 +4,7 @@
 //! with an error.
 //!
 //! Test switches, read from the text of the last user message in a chat request:
-//! SLOW (one word every 100 ms, many words), LONGREPLY (ends with finish_reason "length"), BADJSON
+//! SLOW (one word every 20 ms, faster than the client's 100 ms read timeout, many words), LONGREPLY (ends with finish_reason "length"), BADJSON
 //! (a data line that is not JSON), OOM (500 "out of memory"), CRASH (exits mid-reply), ECHO (the whole
 //! request body comes back as the reply). POST /crash with a valid token exits the process.
 
@@ -135,7 +135,7 @@ fn chat(stream: &mut &TcpStream, body: &str) {
 
     let mut words: Vec<String> = REPLY.iter().map(|w| w.to_string()).collect();
     if text.contains("SLOW") {
-        words = (0..200).map(|i| format!(" w{i}")).collect();
+        words = (0..500).map(|i| format!(" w{i}")).collect();
     }
     if text.contains("ECHO") {
         words = vec![body.to_string()];
@@ -167,7 +167,7 @@ fn chat(stream: &mut &TcpStream, body: &str) {
             let _ = send(stream, "data: {not json\n\n");
         }
         if slow {
-            std::thread::sleep(Duration::from_millis(100));
+            std::thread::sleep(Duration::from_millis(20));
         }
     }
     let reason = if text.contains("LONGREPLY") {

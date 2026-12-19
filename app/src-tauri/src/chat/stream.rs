@@ -151,6 +151,10 @@ fn read_events(
     let (mut idle, mut sent) = (Instant::now(), 0usize);
     let mut finish = None;
     loop {
+        // Checked on every pass, not only when a read times out: a fast model never leaves the socket idle.
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(Finish::Cancelled);
+        }
         match body.read(&mut chunk) {
             Ok(0) => break,
             Ok(count) => {

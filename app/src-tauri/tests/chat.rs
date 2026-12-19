@@ -141,10 +141,13 @@ fn stop_keeps_the_text_so_far() {
         text.push_str(&engine.poll(id).unwrap().delta);
         sleep(Duration::from_millis(20));
     }
+    // Words arrive faster than the client's read timeout, so Stop must work on a busy socket.
+    let stopped_at = Instant::now();
     engine.stop(id);
     let rest = collect(&engine, id);
     assert_eq!(rest.end, Some("stopped"));
-    assert!(text.len() + rest.text.len() < 200 * 5);
+    assert!(stopped_at.elapsed() < Duration::from_secs(2));
+    assert!(text.len() + rest.text.len() < 500 * 4);
 }
 
 #[test]
