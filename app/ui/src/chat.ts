@@ -18,6 +18,11 @@ import { NUDGES, ERRORS, BLOCKING, buildNudge, buildError } from './nudges.js';
 import type { Nudge } from './nudges.js';
 import { BUG_RE, BUG_COPY, bugQuestions, bugSummary, makeTicket, ticketText, buildTicket, type BugAnswers, type BugKey, type Ticket } from './bug.js';
 import { DATA_DIR } from './paths.js';
+import { api, errorCardFor, fraction } from './modelapi.js';
+import { storage, onStorageError } from './storageapi.js';
+import { loadAll } from './persist.js';
+import { whenLabel } from './when.js';
+import { chatApi, turnsFrom, type Health } from './chatapi.js';
 
 interface Msg { role: 'user' | 'qaebo' | 'divider'; text: string; acts?: { label: string; fn: () => void; ghost?: boolean }[]; structured?: boolean; full?: string; resumable?: boolean; question?: boolean; summary?: (string | undefined)[]; card?: Card; ticket?: Ticket; analysis?: boolean; savedId?: number; bare?: boolean }
 interface Flow { kind: 'urgent' | 'bug'; step: number; answers: (string | undefined)[]; bug: BugAnswers; topic: string; chosen: number | null; typed: string; msg: Msg | null }
@@ -66,6 +71,9 @@ export class Chat {
     this.focus = focus;
     this.mascot = mascot;
     this.hooks = hooks;
+    // A save that fails shows the catalog card: "Could not save", or the repair box when the data is unreadable.
+    if (chatApi.available) window.setInterval(() => void this.watchHealth(), 3000);
+    onStorageError((code) => this.showError(code === 'needs_repair' ? 'repair' : 'save'));
     const plus = h('button', { class: 'icon-btn plus', type: 'button', title: 'Add', 'aria-label': 'Add', 'aria-haspopup': 'true', onclick: () => this.addPop.hidden ? this.openAdd() : this.closeAdd() }, icon('add'));
     this.plusBtn = plus;
     this.renderAdd();
@@ -132,7 +140,12 @@ export class Chat {
   private head = h('div', { class: 'nhead-wrap' }, h('div', { class: 'nhead' }, h('b', {}, 'Qaebo'), this.headChip));
   private addPop = h('div', { class: 'add-pop', role: 'menu', 'aria-label': 'Add', hidden: true });
   private modeSent: Mode = 'test';
-  private recents: { title: string; when: string; msgs: Msg[] }[] = [];
+  private recents: { id?: number; title: string; when: string; msgs: Msg[] }[] = [];
+  private chatKnown = new Map<number, string>();
+  private openId: number | undefined; // saved row of the chat on screen, saved after every message
+  private live: { id: number; end: 'done' | 'capped' | 'stopped' | null } | null = null; // the real reply being written
+  private health: Health = 'ok';
+  private chatChain: Promise<void> = Promise.resolve();
   private menuQ = '';
 
   /** Dev helpers for reviewing the hidden/visible states of + New chat. */
@@ -146,7 +159,38 @@ export class Chat {
   }
 
   devClearChats(): void {
-    this.msgs = []; this.recents = [];
+    this.msgs = []; this.recents = []; this.persistRecents();
+    this.renderAll();
+  }
+
+  /** Chats that were moved to History are saved; the buttons of an answer are not (they only work while it is on screen). */
+  private persistRecents(): void {
+    if (!storage.available) return;
+    if (!this.msgs.length) this.openId = undefined;
+    const open = this.msgs.length ? { id: this.openId, title: this.title(), when: copy.justNow, msgs: this.msgs } : null;
+    const items = open ? [open, ...this.recents] : [...this.recents];
+    this.chatChain = this.chatChain.then(async () => {
+      const keep = new Set<number>();
+      for (const r of items) {
+        const record = { title: r.title, when: r.when, msgs: r.msgs.map(({ acts: _acts, full: _full, resumable: _resumable, ...rest }) => rest) };
+        const text = JSON.stringify(record);
+        if (r.id !== undefined && this.chatKnown.get(r.id) === text) { keep.add(r.id); continue; }
+        const res = await storage.chatSave({ id: r.id, ...record });
+        if (res.ok) { r.id = res.value; if (r === open) this.openId = res.value; this.chatKnown.set(res.value, text); keep.add(res.value); }
+      }
+      for (const id of [...this.chatKnown.keys()]) if (!keep.has(id)) { await storage.chatRemove(id); this.chatKnown.delete(id); }
+    });
+  }
+
+  /** Loads the saved chats into History (desktop app). */
+  async loadHistory(): Promise<void> {
+    const res = await storage.chatList();
+    if (!res.ok) return;
+    this.chatKnown.clear();
+    this.recents = res.value.map((c) => {
+      this.chatKnown.set(c.id!, JSON.stringify({ title: c.title, when: c.when, msgs: c.msgs }));
+      return { id: c.id, title: c.title, when: whenLabel(c.updated, c.when), msgs: c.msgs as Msg[] };
+    });
     this.renderAll();
   }
 
@@ -160,15 +204,17 @@ export class Chat {
     if (this.generating) this.finish(true);
     const prev = this.msgs;
     if (prev.length) {
-      this.recents.unshift({ title: this.title(), when: copy.justNow, msgs: prev });
+      this.recents.unshift({ id: this.openId, title: this.title(), when: copy.justNow, msgs: prev });
+      this.openId = undefined;
       this.msgs = [];
+      this.persistRecents();
     }
     this.mascot.set('idle');
     this.modeSent = this.mode;
     this.view = 'chat';
     this.renderAll(); this.focusInput();
     if (prev.length) this.showToast(copy.newChatStarted, copy.undo, () => {
-      this.recents.shift(); this.msgs = prev; this.renderAll();
+      this.openId = this.recents.shift()?.id; this.msgs = prev; this.persistRecents(); this.renderAll();
     }, true);
   }
 
@@ -176,8 +222,10 @@ export class Chat {
     this.flow = null;
     if (this.generating) this.finish(true);
     const [item] = this.recents.splice(i, 1);
-    if (this.msgs.length) this.recents.unshift({ title: this.title(), when: copy.justNow, msgs: this.msgs });
+    if (this.msgs.length) this.recents.unshift({ id: this.openId, title: this.title(), when: copy.justNow, msgs: this.msgs });
+    this.openId = item.id;
     this.msgs = item.msgs;
+    this.persistRecents();
     this.modeSent = this.mode;
     this.view = 'chat';
     this.renderAll(); this.focusInput();
@@ -508,8 +556,25 @@ export class Chat {
     return info(S.brain, desc, h('span', { class: 'brain-ctl' }, val, h('button', { class: 'btn secondary small', type: 'button', onclick: () => this.openBrain() }, b.missing ? 'Fix' : b.dl ? 'Details' : 'Change')));
   }
 
-  /** Change brain (FR-07), Fix (FR-08), download and self-test. All simulated. */
+  /** True while model work is the prototype simulation (browser, or the owner has not pinned the real files yet). */
+  private simulated = true;
+
+  /** Real installed and active models replace the prototype's session state, but only once something is installed. */
+  private async syncModels(): Promise<void> {
+    const status = await api.status();
+    if (!status.ok || status.value.installed.length === 0) return;
+    const known = (id: string): id is BrainId => id === 'quick' || id === 'balanced' || id === 'best';
+    brainState.downloaded = new Set(status.value.installed.filter(known));
+    if (status.value.active && known(status.value.active)) brainState.current = status.value.active;
+    this.simulated = false;
+  }
+
+  /** Change AI model (FR-07), Fix (FR-08), download and self-test. Real through the model manager when it can be, otherwise simulated. */
   private openBrain(): void {
+    void this.syncModels().then(() => this.openBrainDialog());
+  }
+
+  private openBrainDialog(): void {
     const close = () => this.closeDialog();
     if (brainState.missing) { this.openDialog(buildFixBrain(close, () => this.startDownload(brainState.current, true), () => this.fileFlow(brainState.current, true))); return; }
     if (brainState.dl) { this.showDownload(); return; }
@@ -517,10 +582,94 @@ export class Chat {
   }
 
   private fileFlow(id: BrainId, fix: boolean): void {
+    if (api.available()) { void this.pickAndImport(id, fix); return; }
     this.openDialog(buildUnknownFile(() => this.openBrain(), () => { brainState.downloaded.add(id); this.selfTest(id, fix); }));
   }
 
+  /** FR-05: native file dialog, then the known-list check. An unknown file is used only after the self-test passes. */
+  private async pickAndImport(id: BrainId, fix: boolean): Promise<void> {
+    const picked = await api.pickFile();
+    if (!picked.ok) { this.showModelError('save', id, fix); return; }
+    if (!picked.value) { this.openBrain(); return; } // closed the dialog without a file
+    this.openDialog(buildChecking(id)); this.dlgLocked = true;
+    const result = await api.importFile(picked.value);
+    this.dlgLocked = false;
+    if (!result.ok) { this.showModelError('save', id, fix); return; }
+    this.simulated = false;
+    const imported = result.value;
+    if (imported.outcome === 'cancelled') { this.openBrain(); return; }
+    if (imported.outcome === 'known' && imported.id) { brainState.downloaded.add(imported.id as BrainId); this.selfTest(imported.id as BrainId, fix); return; }
+    const name = picked.value.split(/[\\/]/).pop() ?? picked.value;
+    this.openDialog(buildUnknownFile(() => void this.pickAndImport(id, fix), async () => {
+      this.openDialog(buildChecking(id)); this.dlgLocked = true;
+      const accepted = await api.acceptUnknown(imported.sha256 ?? '');
+      if (!accepted.ok) { this.showModelError(errorCardFor(accepted.error), id, fix); return; }
+      brainState.downloaded.add(accepted.value as BrainId);
+      this.selfTest(accepted.value as BrainId, fix);
+    }, name));
+  }
+
   private startDownload(id: BrainId, fix: boolean): void {
+    if (!api.available()) { this.startSimulatedDownload(id, fix); return; }
+    void (fix ? api.repairDownload(id) : api.startDownload(id)).then((started) => {
+      if (started.ok) {
+        this.simulated = false;
+        brainState.dl = { id, pct: 0, paused: false, fix };
+        this.pollModel(id, fix);
+        this.showDownload(); this.renderMenuWindow();
+      } else if (started.error === 'not_pinned') {
+        // The owner has not supplied the real file yet: keep the prototype flow working.
+        this.simulated = true;
+        this.startSimulatedDownload(id, fix);
+      } else {
+        this.showModelError(errorCardFor(started.error), id, fix);
+      }
+    });
+  }
+
+  /** Reads the real download state twice a second. */
+  private pollModel(id: BrainId, fix: boolean): void {
+    window.clearInterval(this.brainTimer);
+    this.brainTimer = window.setInterval(async () => {
+      const d = brainState.dl;
+      if (!d) { window.clearInterval(this.brainTimer); return; }
+      const status = await api.status();
+      if (!status.ok) return;
+      const s = status.value;
+      d.pct = fraction(s) * 100;
+      if (s.phase === 'ready') {
+        window.clearInterval(this.brainTimer); brainState.dl = null; brainState.downloaded.add(id);
+        this.selfTest(id, fix);
+      } else if (s.phase === 'failed') {
+        window.clearInterval(this.brainTimer); brainState.dl = null; this.renderMenuWindow();
+        this.showModelError(errorCardFor(s.failure ?? 'other'), id, fix);
+      } else {
+        this.updateDownloadDialog(d);
+      }
+    }, 500);
+  }
+
+  private updateDownloadDialog(d: NonNullable<typeof brainState.dl>): void {
+    const el = this.dlg.querySelector<HTMLElement>('.bc-dl');
+    if (!el) return;
+    const def = brainDef(d.id);
+    el.firstElementChild!.textContent = `${((def.gb * d.pct) / 100).toFixed(1)} GB of ${def.gb} GB`;
+    el.lastElementChild!.textContent = d.paused ? 'Paused' : `About ${Math.max(1, Math.round(((100 - d.pct) / 100) * def.gb * 1.2))} minutes left`;
+    this.dlg.querySelector<HTMLElement>('.mt-bar i')!.style.width = `${d.pct}%`;
+  }
+
+  /** A failed download, check or switch. The old AI model stays in use (Q79). Reuses the prototype error cards. */
+  private showModelError(card: 'damaged' | 'server' | 'save', id: BrainId, fix: boolean): void {
+    this.dlgLocked = false;
+    const error = ERRORS.find((e) => e.id === card) ?? ERRORS[0];
+    this.openDialog(h('div', { class: 'dlg' }, buildError(error, (label) => {
+      if (label === 'Use a file I already have') this.fileFlow(id, fix);
+      else if (label === 'Choose another folder') this.closeDialog();
+      else this.startDownload(id, fix); // Download again, Try again
+    }, () => this.closeDialog())));
+  }
+
+  private startSimulatedDownload(id: BrainId, fix: boolean): void {
     brainState.dl = { id, pct: 0, paused: false, fix };
     window.clearInterval(this.brainTimer);
     this.brainTimer = window.setInterval(() => {
@@ -530,28 +679,27 @@ export class Chat {
         window.clearInterval(this.brainTimer); brainState.dl = null; brainState.downloaded.add(d.id);
         this.selfTest(d.id, d.fix); return;
       }
-      const el = this.dlg.querySelector<HTMLElement>('.bc-dl');
-      if (el) {
-        const def = brainDef(d.id);
-        el.firstElementChild!.textContent = `${((def.gb * d.pct) / 100).toFixed(1)} GB of ${def.gb} GB`;
-        el.lastElementChild!.textContent = `About ${Math.max(1, Math.round(((100 - d.pct) / 100) * def.gb * 1.2))} minutes left`;
-        this.dlg.querySelector<HTMLElement>('.mt-bar i')!.style.width = `${d.pct}%`;
-      }
+      this.updateDownloadDialog(d);
     }, 300);
     this.showDownload(); this.renderMenuWindow();
   }
 
   private showDownload(): void {
-    this.openDialog(buildDownload(() => { const d = brainState.dl; if (d) d.paused = !d.paused; this.showDownload(); this.renderMenuWindow(); }, () => { this.closeDialog(); this.renderMenuWindow(); }));
+    this.openDialog(buildDownload(() => { const d = brainState.dl; if (d) { d.paused = !d.paused; if (!this.simulated) void (d.paused ? api.pause() : api.resume()); } this.showDownload(); this.renderMenuWindow(); }, () => { this.closeDialog(); this.renderMenuWindow(); }));
   }
 
   private selfTest(id: BrainId, fix: boolean): void {
     this.openDialog(buildChecking(id)); this.dlgLocked = true;
-    window.setTimeout(() => {
+    const finish = () => {
       this.dlgLocked = false; brainState.current = id; brainState.missing = false;
       this.closeDialog(); this.renderMenuWindow();
       this.showToast(fix ? `Fixed. Qaebo uses ${brainDef(id).name} again.` : `Switched to ${brainDef(id).name}. Your chats and artifacts stay.`);
-    }, 2200);
+    };
+    if (this.simulated || !api.available()) { window.setTimeout(finish, 2200); return; }
+    // Real switch: the new model is started and tested first; on failure the old one keeps running.
+    void api.switchTo(id).then((result) => {
+      if (result.ok) finish(); else this.showModelError(errorCardFor(result.error), id, fix);
+    });
   }
 
   devBrainMissing(on: boolean): void { brainState.missing = on; this.renderMenuWindow(); }
@@ -569,6 +717,25 @@ export class Chat {
     }));
   }
 
+  /** Repairs unreadable saved data, only when the core reports it (the user pressed Repair). True when it was repaired. */
+  private async repairStorage(): Promise<boolean> {
+    const status = await storage.status();
+    if (!status.ok || status.value !== 'needs_repair' || !(await storage.repair()).ok) return false;
+    await loadAll(); await this.loadHistory();
+    return true;
+  }
+
+  /** What Repair found. Real when models are installed in the desktop app; never falls back to another model silently (Q78). */
+  private async repairOutcome(): Promise<'fixed' | 'none' | 'needs'> {
+    await this.syncModels();
+    if (storage.available && await this.repairStorage()) return 'fixed';
+    if (!api.available() || this.simulated) return this.devRepairNeedsYou ? 'needs' : this.repairRuns++ === 0 ? 'fixed' : 'none';
+    const found = await api.check();
+    if (found.ok && found.value.length > 0) { brainState.missing = true; return 'needs'; }
+    void api.recordRepair();
+    return 'none';
+  }
+
   private runMaint(kind: 'restart' | 'repair'): void {
     if (kind === 'restart') {
       if (this.devRestartFails) { this.restartError = true; this.renderMenuWindow(); return; }
@@ -577,6 +744,13 @@ export class Chat {
       this.setView('chat');
       const scr = buildRestartScreen();
       document.body.append(scr);
+      if (chatApi.available) {
+        void chatApi.restart().then((done) => {
+          scr.remove(); this.maintBusy = false;
+          if (done.ok) this.showToast('Qaebo restarted.'); else { this.restartError = true; this.renderMenuWindow(); }
+        });
+        return;
+      }
       window.setTimeout(() => { scr.remove(); this.maintBusy = false; this.showToast('Qaebo restarted.'); }, 2400);
       return;
     }
@@ -591,9 +765,12 @@ export class Chat {
       if (done < CHECK_COUNT) { show(); return; }
       window.clearInterval(tick);
       this.dlgLocked = false; this.maintBusy = false;
-      const kindOut = this.devRepairNeedsYou ? 'needs' : this.repairRuns++ === 0 ? 'fixed' : 'none';
-      swap(buildRepairResult(kindOut, () => this.closeDialog(), () => { this.closeDialog(); this.showToast(copy.settings.later, undefined, undefined, true); }));
-      this.renderMenuWindow();
+      void this.repairOutcome().then((kindOut) => {
+        // The real check found a missing or damaged AI model: the Fix dialog shows the size and asks before downloading (Q73).
+        const again = () => { this.closeDialog(); if (!this.simulated && brainState.missing) this.openBrain(); else this.showToast(copy.settings.later, undefined, undefined, true); };
+        swap(buildRepairResult(kindOut, () => this.closeDialog(), again));
+        this.renderMenuWindow();
+      });
     }, 900);
   }
 
@@ -657,7 +834,7 @@ export class Chat {
     if (!text) { if (fromButton && paused) this.resume(paused); return; }
     this.input.value = ''; this.autoGrow();
     this.tips.querySelectorAll('.tip').forEach((t) => t.remove());
-    if (text.length > 1500) this.nudge('long'); else if (/cypress|selenium|puppeteer|testcafe/i.test(text)) this.nudge('framework');
+    if (!chatApi.available && text.length > 1500) this.nudge('long'); else if (/cypress|selenium|puppeteer|testcafe/i.test(text)) this.nudge('framework');
     else if (this.mode === 'test' && /^(note|task|plan my|urgent)\b/i.test(text)) this.nudge('modes');
     else this.toolNudge(text);
     if (/^(please\s+)?(start|begin|turn on|switch on)\b.*\b(focus|work shift|shift)\b/i.test(text)) { this.askStartFocus(); return; }
@@ -665,6 +842,7 @@ export class Chat {
     this.msgs.forEach((m) => { m.resumable = false; });
     this.markMode();
     this.msgs.push({ role: 'user', text });
+    this.persistRecents();
     const tn = this.mode === 'note' ? /^(task|note):\s*([\s\S]+)/i.exec(text) : null;
     if (tn) { this.capture(tn[1].toLowerCase() === 'task', tn[2]); return; }
     if (BUG_RE.test(text)) { this.startFlow('bug', text); return; }
@@ -694,7 +872,7 @@ export class Chat {
 
   /** Note mode: "Task: ..." and "Note: ..." save at once and say where they went. */
   private capture(isTask: boolean, raw: string): void {
-    const note = (text: string, acts: Msg['acts']) => { this.msgs.push({ role: 'qaebo', text, bare: true, acts }); this.mascot.set('success'); this.renderThread(); this.syncSend(); };
+    const note = (text: string, acts: Msg['acts']) => { this.msgs.push({ role: 'qaebo', text, bare: true, acts }); this.mascot.set('success'); this.renderThread(); this.syncSend(); this.persistRecents(); };
     if (isTask) {
       const { t, due } = parseTask(raw), k = tasks.add(t || raw.trim(), due);
       note(`Added to Tasks${due ? `, due ${dueText(due)}` : ''}.`, [{ label: 'View tasks', fn: () => this.setView('Tasks') }, { label: 'Change date', ghost: true, fn: () => { editTask(k.id); this.setView('Tasks'); } }]);
@@ -720,6 +898,7 @@ export class Chat {
     this.msgs.forEach((m) => { m.resumable = false; });
     this.markMode();
     this.msgs.push({ role: 'user', text });
+    this.persistRecents();
     this.generate(text);
   }
 
@@ -797,6 +976,7 @@ export class Chat {
   private later(fn: () => void, ms: number): void { this.timers.push(window.setTimeout(fn, ms)); }
 
   private generate(prompt: string): void {
+    if (chatApi.available) { void this.generateLive(); return; }
     this.generating = true;
     this.mascot.set('thinking');
     const reply = mockReply(this.mode, prompt);
@@ -812,10 +992,10 @@ export class Chat {
 
   /** Frame-by-frame reveal at a steady rate (about 110 characters per second). Continues from msg.text, so it also serves Resume. */
   private stream(msg: Msg): void {
-    const full = msg.full ?? msg.text;
     const start = performance.now() - msg.text.length / 0.11;
     const frame = (now: number) => {
       if (!this.generating) return;
+      const full = msg.full ?? msg.text; // grows while a real reply is still arriving
       const n = Math.min(full.length, Math.floor((now - start) * 0.11));
       if (n !== msg.text.length) {
         msg.text = full.slice(0, n);
@@ -823,7 +1003,7 @@ export class Chat {
         if (live) live.textContent = msg.text;
         this.thread.scrollTop = this.thread.scrollHeight;
       }
-      if (n < full.length) requestAnimationFrame(frame); else this.finish(false);
+      if (n < full.length || (this.live && !this.live.end)) requestAnimationFrame(frame); else this.finish(this.live?.end === 'capped');
     };
     requestAnimationFrame(frame);
   }
@@ -831,6 +1011,7 @@ export class Chat {
   private resume(msg: Msg): void {
     if (this.generating) return;
     msg.resumable = false;
+    if (chatApi.available) { void this.generateLive(msg); return; }
     this.generating = true;
     this.mascot.set(this.mode === 'plan' ? 'planning' : 'working');
     this.renderThread(); this.syncSend();
@@ -840,18 +1021,77 @@ export class Chat {
 
   private stopGenerating(): void { this.finish(true); }
 
+  /** A real reply from the model server (desktop app). `resume` continues a stopped answer from the text already shown. */
+  private async generateLive(resume?: Msg): Promise<void> {
+    const turns = turnsFrom(this.msgs);
+    const msg: Msg = resume ?? { role: 'qaebo', text: '', structured: true };
+    msg.full = msg.text;
+    if (!resume) this.msgs.push(msg);
+    this.generating = true;
+    this.mascot.set('thinking');
+    this.renderThread(); this.syncSend();
+    this.thread.setAttribute('aria-busy', 'true');
+    let sent = await chatApi.send(this.mode, turns);
+    // The model chosen last time may still be loading after launch: wait for it instead of failing.
+    for (let tries = 0; !sent.ok && sent.error.includes('starting') && tries < 360 && this.generating; tries++) {
+      await new Promise((resolve) => window.setTimeout(resolve, 500));
+      if (this.generating) sent = await chatApi.send(this.mode, turns);
+    }
+    if (!this.generating) { if (sent.ok) void chatApi.stop(sent.value); return; } // stopped before the reply started
+    if (!sent.ok) { this.failLive('brain'); return; }
+    this.live = { id: sent.value, end: null };
+    this.mascot.set(this.mode === 'plan' ? 'planning' : 'working');
+    this.stream(msg);
+    void this.pump(msg, sent.value);
+  }
+
+  /** Moves new text from the engine into the message; the frame loop in `stream` shows it at a steady rate. */
+  private async pump(msg: Msg, id: number): Promise<void> {
+    while (this.live?.id === id && !this.live.end) {
+      const polled = await chatApi.poll(id);
+      if (this.live?.id !== id) return;
+      if (!polled.ok) { this.failLive('brain'); return; }
+      const { delta, trimmed, end, error } = polled.value;
+      if (trimmed) this.nudge('long', true); // always told, every time (FR-33)
+      if (delta) msg.full = (msg.full ?? '') + delta;
+      if (error) { this.failLive(error); return; }
+      if (end) { this.live.end = end; return; }
+      await new Promise((resolve) => window.setTimeout(resolve, 50));
+    }
+  }
+
+  /** A failed reply keeps what was shown (Resume) and shows the frozen error entry. */
+  private failLive(code: string): void {
+    this.finish(true);
+    this.showError(code === 'busy' ? 'brain' : code);
+  }
+
+  /** Server health from the core: the banner while it recovers, the Restart card when restarts ran out. */
+  private async watchHealth(): Promise<void> {
+    const polled = await chatApi.health();
+    if (!polled.ok || polled.value === this.health) return;
+    const before = this.health;
+    this.health = polled.value;
+    if (polled.value === 'recovering') this.showError('wrong');
+    else if (polled.value === 'down') this.showError('brain');
+    else if (before !== 'ok') { this.tips.querySelectorAll('.errcard').forEach((t) => t.remove()); this.mascot.set('idle'); this.syncStrip(); }
+  }
+
   private finish(stopped: boolean): void {
     this.timers.forEach((t) => window.clearTimeout(t)); this.timers = [];
+    const live = this.live; this.live = null;
+    if (live && !live.end) void chatApi.stop(live.id);
     this.generating = false;
     this.thread.removeAttribute('aria-busy');
     const last = this.msgs[this.msgs.length - 1];
-    if (stopped && last?.role === 'qaebo' && last.full && last.text.length < last.full.length) last.resumable = true;
+    if (stopped && last?.role === 'qaebo' && (live ? !last.analysis : last.full && last.text.length < last.full.length)) last.resumable = true;
     if (stopped && last?.analysis && !last.card && !last.ticket) last.text = copy.stopped;
     if (stopped && this.flow) this.cancelFlow();
     this.mascot.set(stopped ? 'idle' : 'success');
     if (this.view === 'chat') { this.renderThread(); this.syncSend(); }
     if (!stopped && last?.role === 'qaebo' && last.text && ++this.answers % 4 === 1) this.nudge('save', false, true);
     if (!this.hooks.isOpen()) this.hooks.finishedWhileClosed();
+    this.persistRecents();
   }
 
   /** Dev helper: simulate an answer finishing while the panel is closed. */
@@ -968,13 +1208,20 @@ export class Chat {
       this.openDialog(h('div', { class: 'dlg dlg-error' }, h('h2', {}, e.title), h('p', {}, e.text),
         h('div', { class: 'dlg-actions' },
           h('button', { class: 'btn ghost', type: 'button', onclick: () => { this.closeDialog(); this.mascot.set('idle'); } }, e.buttons[1]),
-          h('button', { class: 'btn primary', type: 'button', onclick: () => { this.closeDialog(); this.mascot.set('idle'); later(); } }, e.buttons[0]))));
+          h('button', { class: 'btn primary', type: 'button', onclick: () => { this.closeDialog(); this.mascot.set('idle'); if (e.id === 'repair' && storage.available) this.maint('repair'); else later(); } }, e.buttons[0]))));
       return;
     }
     this.tips.querySelectorAll('.errcard').forEach((t) => t.remove());
     this.mascot.set(e.kind === 'Refusal' ? 'refusal' : 'problem');
     const drop = () => { this.tips.querySelectorAll('.errcard').forEach((t) => t.remove()); this.mascot.set('idle'); this.syncStrip(); };
-    this.tips.append(buildError(e, (b) => { if (b === 'Stop') this.stopGenerating(); else later(); drop(); }, drop));
+    const paused = this.pending();
+    this.tips.append(buildError(e, (b) => {
+      if (b === 'Stop') this.stopGenerating();
+      else if (b === 'Restart' && chatApi.available) this.maint('restart');
+      else if (b === 'Try again' && e.id === 'format' && paused) this.resume(paused);
+      else later();
+      drop();
+    }, drop));
     this.syncStrip();
   }
 

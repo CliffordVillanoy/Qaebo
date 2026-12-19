@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-model-record-repair"
+description = "Enables the model_record_repair command without any pre-configured scope."
+commands.allow = ["model_record_repair"]
+
+[[permission]]
+identifier = "deny-model-record-repair"
+description = "Denies the model_record_repair command without any pre-configured scope."
+commands.deny = ["model_record_repair"]

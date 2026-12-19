@@ -112,3 +112,163 @@ test('data folder is inside the project folder and no screen shows the old D:\\Q
   const hits = files.filter((f) => readFileSync(new URL(`../dist/${f}`, import.meta.url), 'utf8').includes('D:\\\\Qaebo'));
   assert.deepEqual(hits, []);
 });
+
+test('model api maps failures to the existing error cards', async () => {
+  const { errorCardFor } = await import('../dist/modelapi.js');
+  assert.equal(errorCardFor('damaged'), 'damaged');
+  assert.equal(errorCardFor('self_test_failed'), 'damaged');
+  assert.equal(errorCardFor('server'), 'server');
+  assert.equal(errorCardFor('disk_full'), 'save');
+  assert.equal(errorCardFor('not_enough_space'), 'save');
+  assert.equal(errorCardFor('anything else'), 'save');
+});
+
+test('model api progress and speed helpers', async () => {
+  const { fraction, megabytesPerSecond } = await import('../dist/modelapi.js');
+  assert.equal(fraction({ received: 50, total: 200 }), 0.25);
+  assert.equal(fraction({ received: 300, total: 200 }), 1);
+  assert.equal(fraction({ received: 5, total: 0 }), 0);
+  assert.equal(megabytesPerSecond(0, 50_000_000, 500), 100);
+  assert.equal(megabytesPerSecond(10, 10, 500), 0);
+});
+
+test('model api turns a rejected command into an error code and works without the desktop app', async () => {
+  const { makeApi } = await import('../dist/modelapi.js');
+  const calls = [];
+  const ok = makeApi(async (command, args) => { calls.push([command, args]); return null; });
+  assert.deepEqual(await ok.startDownload('balanced'), { ok: true, value: null });
+  assert.deepEqual(calls, [['model_download_start', { id: 'balanced' }]]);
+  const failing = makeApi(async () => { throw 'not_pinned'; });
+  assert.deepEqual(await failing.startDownload('quick'), { ok: false, error: 'not_pinned' });
+  const none = makeApi(undefined);
+  assert.equal(none.available(), false);
+  assert.deepEqual(await none.status(), { ok: false, error: 'unavailable' });
+});
+
+test('every error card the model wiring can show exists with the Copy deck wording', async () => {
+  const { ERRORS } = await import('../dist/nudges.js');
+  const byId = Object.fromEntries(ERRORS.map((e) => [e.id, e]));
+  assert.equal(byId.damaged.title, 'The file looks damaged');
+  assert.deepEqual(byId.damaged.buttons, ['Download again']);
+  assert.equal(byId.server.title, 'Can not reach the download server');
+  assert.deepEqual(byId.server.buttons, ['Use a file I already have', 'Try again']);
+  assert.equal(byId.save.title, 'Could not save');
+});
+
+test('machine fit decides the badge and the warning, with the prototype values until it loads', async () => {
+  const { fit, isRecommended, isHeavy } = await import('../dist/modelapi.js');
+  assert.equal(isRecommended('balanced', true), true);
+  assert.equal(isHeavy('best', true), true);
+  fit.loaded = true;
+  fit.recommended = 'quick';
+  fit.meets = { quick: true, balanced: false, best: false };
+  assert.equal(isRecommended('balanced', true), false);
+  assert.equal(isRecommended('quick', false), true);
+  assert.equal(isHeavy('balanced', false), true);
+  assert.equal(isHeavy('quick', false), false);
+});
+
+test('file, repair and import calls use the matching commands', async () => {
+  const { makeApi } = await import('../dist/modelapi.js');
+  const calls = [];
+  const api = makeApi(async (command, args) => { calls.push([command, args]); return null; });
+  await api.pickFile();
+  await api.importFile('D:\\x.gguf');
+  await api.acceptUnknown('abc');
+  await api.check();
+  await api.recordRepair();
+  await api.repairDownload('balanced');
+  assert.deepEqual(calls.map((c) => c[0]), ['model_pick_file', 'model_import', 'model_accept_unknown', 'model_check', 'model_record_repair', 'model_repair_download']);
+  assert.deepEqual(calls[5][1], { id: 'balanced', confirmed: true });
+});
+
+test('folderInfo uses the frozen deck wording for the three blocking errors and the cloud warning', async () => {
+  const { folderInfo } = await import('../dist/modelapi.js');
+  const base = { path: 'D:\\X', cloud: null, free_bytes: 5 * 2 ** 30 };
+  assert.equal(folderInfo({ ...base, issue: 'system_folder' }).err, 'Qaebo can not use this folder. Windows folders are not allowed.');
+  assert.equal(folderInfo({ ...base, issue: 'read_only' }).err, 'Qaebo can not save here. This folder is read-only.');
+  assert.equal(folderInfo({ ...base, issue: 'bad_name' }).err, 'Qaebo can not use this name. Choose another folder name.');
+  assert.equal(folderInfo({ ...base, issue: null, cloud: 'Dropbox' }).warn, 'Dropbox may upload files in this folder.');
+  assert.deepEqual(folderInfo({ ...base, issue: null }), { path: 'D:\\X', freeGb: 5, warn: '', err: '' });
+});
+
+test('the folder api passes the chosen path to the core and reports a missing app as unavailable', async () => {
+  const { makeApi } = await import('../dist/modelapi.js');
+  const calls = [];
+  const api = makeApi(async (command, args) => { calls.push([command, args]); return 'ok'; });
+  await api.checkFolder('D:\\A'); await api.useFolder('D:\\A'); await api.defaultFolder(); await api.pickFolder();
+  assert.deepEqual(calls.map((c) => c[0]), ['folder_check', 'folder_use', 'folder_default', 'folder_pick']);
+  assert.deepEqual(calls[1][1], { path: 'D:\\A' });
+  assert.deepEqual(await makeApi(undefined).checkFolder('D:\\A'), { ok: false, error: 'unavailable' });
+});
+
+test('history labels follow the save time', async () => {
+  const { whenLabel } = await import('../dist/when.js');
+  const now = Date.UTC(2026, 11, 19, 12) / 1000;
+  const ago = (d) => now - d * 86400;
+  assert.equal(whenLabel(ago(0), 'x', now), 'Today');
+  assert.equal(whenLabel(ago(1), 'x', now), 'Yesterday');
+  assert.equal(whenLabel(ago(3), 'x', now), '3 days ago');
+  assert.equal(whenLabel(ago(8), 'x', now), 'Last week');
+  assert.equal(whenLabel(0, 'Just now', now), 'Just now');
+});
+
+test('write-through sync saves new and changed records, deletes removed ones, and reports failures once', async () => {
+  const { makeSync, onStorageError } = await import('../dist/storageapi.js');
+  const calls = [];
+  const sync = makeSync({ save: async (r) => { calls.push(['save', r.id]); return r.id === 9 ? { ok: false, error: 'disk_full' } : { ok: true, value: null }; }, remove: async (id) => { calls.push(['remove', id]); return { ok: true, value: null }; } });
+  const errors = [];
+  onStorageError((code) => errors.push(code));
+  const list = [{ id: 1, t: 'a' }, { id: 2, t: 'b' }];
+  sync.baseline(list);
+  await sync.flush(list);
+  assert.deepEqual(calls, [], 'loaded records are not written back');
+  list[0].t = 'changed'; list.push({ id: 3, t: 'new' }); list.splice(1, 1);
+  await sync.flush(list);
+  assert.deepEqual(calls, [['save', 1], ['save', 3], ['remove', 2]]);
+  calls.length = 0;
+  await sync.flush(list);
+  assert.deepEqual(calls, [], 'an unchanged list writes nothing');
+  list.push({ id: 9, t: 'x' });
+  await sync.flush(list); await sync.flush(list);
+  assert.deepEqual(errors, ['disk_full'], 'one error card, not one per retry');
+});
+
+test('without the desktop app the storage api reports unavailable and the screens keep their samples', async () => {
+  const { makeStorageApi, storage } = await import('../dist/storageapi.js');
+  assert.equal(storage.available, false);
+  assert.deepEqual(await makeStorageApi(undefined).taskList(), { ok: false, error: 'unavailable' });
+  const calls = [];
+  const api = makeStorageApi(async (c, a) => { calls.push([c, a]); return null; });
+  await api.artifactDelete(4); await api.storageRepair?.(); await api.repair(); await api.settingSet('theme', 'dark');
+  assert.deepEqual(calls, [['artifact_delete', { id: 4, confirmed: true }], ['storage_repair', { confirmed: true }], ['setting_set', { key: 'theme', value: 'dark' }]]);
+});
+
+test('chat api sends the mode and turns, polls by id, and reports a missing app as unavailable', async () => {
+  const { makeChatApi } = await import('../dist/chatapi.js');
+  const calls = [];
+  const api = makeChatApi(async (command, args) => { calls.push([command, args]); return 7; });
+  await api.send('plan', [{ role: 'user', text: 'hi' }]);
+  await api.poll(7); await api.stop(7); await api.health(); await api.restart();
+  assert.deepEqual(calls.map((c) => c[0]), ['chat_send', 'chat_poll', 'chat_stop', 'chat_health', 'chat_restart']);
+  assert.deepEqual(calls[0][1], { request: { mode: 'plan', turns: [{ role: 'user', text: 'hi' }] } });
+  assert.deepEqual(calls[1][1], { id: 7 });
+  const none = makeChatApi(undefined);
+  assert.equal(none.available, false);
+  assert.deepEqual(await none.send('test', []), { ok: false, error: 'unavailable' });
+});
+
+test('the model sees user text and real answers only, with a stopped answer as the last turn for Resume', async () => {
+  const { turnsFrom } = await import('../dist/chatapi.js');
+  const turns = turnsFrom([
+    { role: 'user', text: 'one' },
+    { role: 'qaebo', text: 'answer one' },
+    { role: 'divider', text: 'Switched to Plan mode' },
+    { role: 'user', text: 'two' },
+    { role: 'qaebo', text: 'Saved as a note.', bare: true },
+    { role: 'qaebo', text: 'card', card: {} },
+    { role: 'qaebo', text: '' },
+    { role: 'qaebo', text: 'partial ans' },
+  ]);
+  assert.deepEqual(turns.map((t) => `${t.role}:${t.text}`), ['user:one', 'assistant:answer one', 'user:two', 'assistant:partial ans']);
+});

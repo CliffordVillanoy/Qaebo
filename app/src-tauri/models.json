@@ -1,0 +1,32 @@
+[
+  {
+    "id": "quick",
+    "name": "Quick",
+    "model": "Qwen2.5-Coder-1.5B-Instruct",
+    "file_name": "PLACEHOLDER-quick.gguf",
+    "url": "PLACEHOLDER",
+    "size_bytes": 1100000000,
+    "sha256": "PLACEHOLDER",
+    "placeholder": true
+  },
+  {
+    "id": "balanced",
+    "name": "Balanced",
+    "model": "Qwen3-4B-Instruct-2507",
+    "file_name": "PLACEHOLDER-balanced.gguf",
+    "url": "PLACEHOLDER",
+    "size_bytes": 2500000000,
+    "sha256": "PLACEHOLDER",
+    "placeholder": true
+  },
+  {
+    "id": "best",
+    "name": "Best quality",
+    "model": "Qwen3.5 9B",
+    "file_name": "PLACEHOLDER-best.gguf",
+    "url": "PLACEHOLDER",
+    "size_bytes": 5300000000,
+    "sha256": "PLACEHOLDER",
+    "placeholder": true
+  }
+]

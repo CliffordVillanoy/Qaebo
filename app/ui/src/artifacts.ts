@@ -2,6 +2,7 @@
 import { h, icon, clear } from './dom.js';
 import { tasks } from './tasks.js';
 import { notes } from './notes.js';
+import { storage, makeSync } from './storageapi.js';
 
 export const CATS: [string, string][] = [
   ['Requirement analysis', 'cat-flask'], ['Test plans', 'cat-checks'], ['Test strategy', 'test-strategy'], ['Urgent test items', 'cat-timer'],
@@ -28,7 +29,7 @@ const t0 = Date.now();
 const seed = (id: number, title: string, cat: string, mode: string, when: string, hoursAgo: number, prompt: string, body: string): Artifact =>
   ({ id, title, cat, mode, model: 'Bundled model', when, order: t0 - hoursAgo * 3600e3, prompt, body, state: 'active' });
 
-export const store: Artifact[] = [
+const samples = (): Artifact[] => [
   seed(1, 'Login happy path tests', 'Test cases', 'Test', 'Today 10:12', 1, 'Draft test cases for the login page',
     '1. Valid email and password signs in.\n2. Wrong password shows a clear error.\n3. Empty fields show required messages.\n4. Locked account shows the lock message.\n5. Session stays active after refresh.\n6. Logout ends the session.\n7. Expired session returns to sign-in.\n8. Remember-me keeps the user signed in.'),
   seed(2, 'Password reset test cases', 'Test cases', 'Test', 'Today 09:40', 2, 'Draft test cases for password reset',
@@ -42,7 +43,19 @@ export const store: Artifact[] = [
   seed(6, 'Payments regression plan', 'Test plans', 'Plan', 'Last week', 150, 'Draft a regression plan for payments',
     'Core flows first: pay, refund, retry.\nThen edge cases: declined, partial, duplicate.\nFinish with receipts and totals.'),
 ];
+// In the desktop app the list starts empty and is loaded from storage; the samples are for a plain browser only.
+export const store: Artifact[] = storage.available ? [] : samples();
 let seq = store.length + 1;
+const sync = makeSync<Artifact>({ save: (a) => storage.artifactSave(a), remove: (id) => storage.artifactDelete(id) });
+/** Saves what changed since the last call. The screens call it after each edit. */
+export const syncArtifacts = (): void => { void sync.flush(store); };
+
+/** Loads the saved artifacts (desktop app). */
+export async function loadArtifacts(): Promise<void> {
+  const res = await storage.artifactList();
+  if (!res.ok) return;
+  store.splice(0, store.length, ...res.value); sync.baseline(store); seq = Math.max(0, ...store.map((a) => a.id)) + 1;
+}
 
 export const count = (cat: string) => store.filter((a) => a.cat === cat && a.state === 'active').length;
 export const stateCount = (s: Artifact['state']) => store.filter((a) => a.state === s).length;
@@ -51,6 +64,7 @@ export const find = (id: number) => store.find((a) => a.id === id);
 export function addArtifact(d: { title: string; cat: string; mode: string; prompt: string; body: string }): Artifact {
   const a: Artifact = { ...d, id: seq++, model: 'Bundled model', when: `Today ${new Date().toTimeString().slice(0, 5)}`, order: Date.now(), state: 'active' };
   store.unshift(a);
+  syncArtifacts();
   return a;
 }
 
@@ -104,15 +118,15 @@ export function buildArtifacts(view: string, host: Host): HTMLElement {
     h('button', { class: 'icon-btn close', type: 'button', title: 'Close panel', 'aria-label': 'Close panel', onclick: () => host.go('chat') }, icon('x')));
 
   const setState = (a: Artifact, s: Artifact['state'], msg: string, undoTo: Artifact['state'] = a.state) => {
-    a.state = s;
-    host.toast(msg, 'Undo', () => { a.state = undoTo; host.go(view); });
+    a.state = s; syncArtifacts();
+    host.toast(msg, 'Undo', () => { a.state = undoTo; syncArtifacts(); host.go(view); });
     host.go(view.startsWith('art:') ? ui.from : view);
   };
   const archive = (a: Artifact) => setState(a, 'archived', 'Archived');
   const del = (a: Artifact) => setState(a, 'trash', 'Moved to Trash');
-  const restore = (a: Artifact) => { a.state = 'active'; host.toast('Restored'); host.go(view.startsWith('art:') ? ui.from : view); };
+  const restore = (a: Artifact) => { a.state = 'active'; syncArtifacts(); host.toast('Restored'); host.go(view.startsWith('art:') ? ui.from : view); };
   const saveFile = (a: Artifact) => host.toast(`Saved “${a.title}.md” to your artifacts folder`);
-  const forever = (a: Artifact) => host.confirm(`Delete “${a.title}” forever?`, 'This can’t be undone.', 'Delete forever', () => { store.splice(store.indexOf(a), 1); host.go(view.startsWith('art:') ? ui.from : view); });
+  const forever = (a: Artifact) => host.confirm(`Delete “${a.title}” forever?`, 'This can’t be undone.', 'Delete forever', () => { store.splice(store.indexOf(a), 1); syncArtifacts(); host.go(view.startsWith('art:') ? ui.from : view); });
 
   // ---------- A3 viewer / editor ----------
   if (view.startsWith('art:')) {
@@ -121,14 +135,14 @@ export function buildArtifacts(view: string, host: Host): HTMLElement {
     const gone = a.state === 'trash';
     const title = h('input', { class: 'art-name', type: 'text', value: a.title, 'aria-label': 'Title', readonly: gone });
     title.addEventListener('input', () => { if (title.value.trim()) a.title = title.value; });
-    title.addEventListener('blur', () => { title.value = a.title; });
+    title.addEventListener('blur', () => { title.value = a.title; syncArtifacts(); });
     const saved = h('span', { class: 'art-saved', 'aria-live': 'polite' });
     let timer = 0;
     const body = ui.editing && !gone
       ? (() => {
           const t = h('textarea', { class: 'art-edit', rows: '10', 'aria-label': 'Edit content' });
           t.value = a.body;
-          t.addEventListener('input', () => { a.body = t.value; saved.textContent = 'Saving…'; window.clearTimeout(timer); timer = window.setTimeout(() => { saved.textContent = 'Saved'; }, 600); });
+          t.addEventListener('input', () => { a.body = t.value; saved.textContent = 'Saving…'; window.clearTimeout(timer); timer = window.setTimeout(() => { syncArtifacts(); saved.textContent = 'Saved'; }, 600); });
           setTimeout(() => t.focus({ preventScroll: true }));
           return t;
         })()
@@ -172,7 +186,7 @@ export function buildArtifacts(view: string, host: Host): HTMLElement {
 
   root.append(head(label, null, view === 'archived' || view === 'trash' ? null : 'Artifacts'));
   if (view === 'trash' && total) root.append(h('div', { class: 'art-note' }, h('span', {}, 'Items stay here until you delete them forever.'),
-    h('button', { class: 'lnk danger', type: 'button', onclick: () => host.confirm('Empty Trash?', `This deletes ${total} item${total > 1 ? 's' : ''} forever. This can’t be undone.`, 'Empty Trash', () => { for (let i = store.length - 1; i >= 0; i--) if (store[i].state === 'trash') store.splice(i, 1); extras.forEach((x) => x.gone()); host.go(view); }) }, 'Empty Trash')));
+    h('button', { class: 'lnk danger', type: 'button', onclick: () => host.confirm('Empty Trash?', `This deletes ${total} item${total > 1 ? 's' : ''} forever. This can’t be undone.`, 'Empty Trash', () => { for (let i = store.length - 1; i >= 0; i--) if (store[i].state === 'trash') store.splice(i, 1); syncArtifacts(); extras.forEach((x) => x.gone()); host.go(view); }) }, 'Empty Trash')));
   if (total) root.append(h('div', { class: 'art-tools' }, search, sort));
 
   const list = h('ul', { class: 'art-list' });

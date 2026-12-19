@@ -1,11 +1,11 @@
-// Tasks: one list shared with Focus (plan v25/v27, wireframe T1-T4). Stored in localStorage here; SQLite in the product.
+// Tasks: one list shared with Focus (plan v25/v27, wireframe T1-T4). Stored in SQLite by the core (SPEC-005).
 import { h, icon, clear } from './dom.js';
+import { storage, makeSync } from './storageapi.js';
 
 export type TState = 'open' | 'done' | 'archived' | 'trash';
 export interface Task { id: number; t: string; due: string | null; state: TState; at: string }
 export interface UiHost { toast(text: string, action?: string, fn?: () => void): void; confirm(title: string, body: string, yes: string, onYes: () => void): void }
 
-const KEY = 'qaebo-proto-tasks';
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const plus = (n: number) => { const d = new Date(); d.setDate(d.getDate() + n); return iso(d); };
 export const todayIso = () => iso(new Date());
@@ -25,9 +25,19 @@ function seed(): Task[] {
     t(6, 'Write checkout test cases', null, 'done'), t(7, 'Update sprint 14 test plan', null, 'done'),
     t(8, 'Check cookie banner copy', null, 'archived', plus(-7)), t(9, 'Retest password reset email', null, 'archived', plus(-9)), t(10, 'Sort old bug tickets', null, 'archived', plus(-13))];
 }
-try { list = JSON.parse(localStorage.getItem(KEY) ?? 'null') ?? seed(); } catch { list = seed(); }
+// In the desktop app the list starts empty and is loaded from storage; the sample tasks are for a plain browser only.
+list = storage.available ? [] : seed();
 seq = Math.max(10, ...list.map((x) => x.id));
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(list)); } catch { /* storage unavailable */ } subs.forEach((f) => f()); };
+const sync = makeSync<Task>({ save: (k) => storage.taskSave(k), remove: (id) => storage.taskDelete(id) });
+const save = () => { void sync.flush(list); subs.forEach((f) => f()); };
+
+/** Loads the saved tasks (desktop app). */
+export async function loadTasks(): Promise<void> {
+  const res = await storage.taskList();
+  if (!res.ok) return;
+  list = res.value; sync.baseline(list); seq = Math.max(0, ...list.map((x) => x.id));
+  subs.forEach((f) => f());
+}
 
 export const tasks = {
   all: () => list,
