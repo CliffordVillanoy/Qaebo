@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-folder-use"
+description = "Enables the folder_use command without any pre-configured scope."
+commands.allow = ["folder_use"]
+
+[[permission]]
+identifier = "deny-folder-use"
+description = "Denies the folder_use command without any pre-configured scope."
+commands.deny = ["folder_use"]
