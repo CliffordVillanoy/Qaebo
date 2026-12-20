@@ -65,7 +65,7 @@ jobs:
             echo "::error::llama-server download does not match the pinned size and SHA-256"
             exit 1
           fi
-          tar -xf "dl/$LLAMA_ZIP" -C tools/llama/bin
+          powershell -NoProfile -Command 'Expand-Archive -Path "dl/$env:LLAMA_ZIP" -DestinationPath tools/llama/bin'
           test -f tools/llama/bin/llama-server.exe
           ls tools/llama/bin | wc -l
           curl -fsSL --retry 3 -o tools/llama/LICENSE-llama.cpp "https://raw.githubusercontent.com/ggml-org/llama.cpp/$LLAMA_TAG/LICENSE"
