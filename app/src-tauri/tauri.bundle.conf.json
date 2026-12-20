@@ -1,0 +1,30 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "bundle": {
+    "resources": {
+      "../../tools/llama/bin/LICENSE-LLVM-OpenMP": "llama/LICENSE-LLVM-OpenMP",
+      "../../tools/llama/bin/ggml-base.dll": "llama/ggml-base.dll",
+      "../../tools/llama/bin/ggml-cpu-alderlake.dll": "llama/ggml-cpu-alderlake.dll",
+      "../../tools/llama/bin/ggml-cpu-cannonlake.dll": "llama/ggml-cpu-cannonlake.dll",
+      "../../tools/llama/bin/ggml-cpu-cascadelake.dll": "llama/ggml-cpu-cascadelake.dll",
+      "../../tools/llama/bin/ggml-cpu-cooperlake.dll": "llama/ggml-cpu-cooperlake.dll",
+      "../../tools/llama/bin/ggml-cpu-haswell.dll": "llama/ggml-cpu-haswell.dll",
+      "../../tools/llama/bin/ggml-cpu-icelake.dll": "llama/ggml-cpu-icelake.dll",
+      "../../tools/llama/bin/ggml-cpu-ivybridge.dll": "llama/ggml-cpu-ivybridge.dll",
+      "../../tools/llama/bin/ggml-cpu-piledriver.dll": "llama/ggml-cpu-piledriver.dll",
+      "../../tools/llama/bin/ggml-cpu-sandybridge.dll": "llama/ggml-cpu-sandybridge.dll",
+      "../../tools/llama/bin/ggml-cpu-sapphirerapids.dll": "llama/ggml-cpu-sapphirerapids.dll",
+      "../../tools/llama/bin/ggml-cpu-skylakex.dll": "llama/ggml-cpu-skylakex.dll",
+      "../../tools/llama/bin/ggml-cpu-sse42.dll": "llama/ggml-cpu-sse42.dll",
+      "../../tools/llama/bin/ggml-cpu-x64.dll": "llama/ggml-cpu-x64.dll",
+      "../../tools/llama/bin/ggml-cpu-zen4.dll": "llama/ggml-cpu-zen4.dll",
+      "../../tools/llama/bin/ggml.dll": "llama/ggml.dll",
+      "../../tools/llama/bin/libomp.dll": "llama/libomp.dll",
+      "../../tools/llama/bin/llama-common.dll": "llama/llama-common.dll",
+      "../../tools/llama/bin/llama-server-impl.dll": "llama/llama-server-impl.dll",
+      "../../tools/llama/bin/llama-server.exe": "llama/llama-server.exe",
+      "../../tools/llama/bin/llama.dll": "llama/llama.dll",
+      "../../tools/llama/bin/mtmd.dll": "llama/mtmd.dll"
+    }
+  }
+}

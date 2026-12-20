@@ -7,6 +7,7 @@ pub mod manager;
 pub mod model_commands;
 pub mod models;
 pub mod sidecar;
+pub mod sidecar_path;
 pub mod spike;
 pub mod storage;
 
@@ -24,13 +25,16 @@ use tauri::{LogicalSize, Manager, RunEvent};
 #[derive(Default)]
 struct SidecarSlot(Mutex<Option<Sidecar>>);
 
-/// Path to llama-server: QAEBO_LLAMA_SERVER overrides, otherwise the file beside the app.
+/// Path to llama-server: the bundled copy in the install folder (see `sidecar_path`).
 fn sidecar_path() -> Result<PathBuf, String> {
-    if let Some(path) = std::env::var_os("QAEBO_LLAMA_SERVER") {
-        return Ok(PathBuf::from(path));
-    }
     let exe = std::env::current_exe().map_err(|error| error.to_string())?;
-    Ok(exe.with_file_name("llama-server.exe"))
+    let dir = exe.parent().ok_or("no install folder")?;
+    Ok(sidecar_path::resolve(
+        dir,
+        std::env::var_os("QAEBO_LLAMA_SERVER"),
+        cfg!(debug_assertions),
+        &|path| path.exists(),
+    ))
 }
 
 #[tauri::command]
