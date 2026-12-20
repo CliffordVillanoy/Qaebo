@@ -14,6 +14,13 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # llama-server (SPEC-007). Pinned release, official ggml-org build. Bump the tag, hash and size together.
+  LLAMA_TAG: b13468
+  LLAMA_ZIP: llama-b13468-bin-win-cpu-x64.zip
+  LLAMA_SHA256: 5706b68670a49b95b18ef7a4d2a35accc9c6d1ab8c3bf1829facec4979f3692c
+  LLAMA_BYTES: "27687061"
+
 jobs:
   windows:
     name: Windows installer
@@ -45,10 +52,30 @@ jobs:
       - name: Build UI
         working-directory: app/ui
         run: npm run build
-      # NSIS is per-user by default (no admin rights).
+      # SPEC-007: fetch llama-server, refuse anything but the pinned bytes, unpack flat into tools/llama/bin.
+      - name: Fetch llama-server
+        shell: bash
+        run: |
+          mkdir -p tools/llama/bin dl
+          curl -fsSL --retry 3 -o "dl/$LLAMA_ZIP" "https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA_TAG/$LLAMA_ZIP"
+          size=$(wc -c < "dl/$LLAMA_ZIP" | tr -d ' ')
+          sum=$(sha256sum "dl/$LLAMA_ZIP" | cut -d' ' -f1)
+          echo "size=$size sha256=$sum"
+          if [ "$size" != "$LLAMA_BYTES" ] || [ "$sum" != "$LLAMA_SHA256" ]; then
+            echo "::error::llama-server download does not match the pinned size and SHA-256"
+            exit 1
+          fi
+          unzip -q "dl/$LLAMA_ZIP" -d tools/llama/bin
+          test -f tools/llama/bin/llama-server.exe
+          ls tools/llama/bin | wc -l
+          curl -fsSL --retry 3 -o tools/llama/LICENSE-llama.cpp "https://raw.githubusercontent.com/ggml-org/llama.cpp/$LLAMA_TAG/LICENSE"
+      # NSIS is per-user by default (no admin rights). The bundle config adds the llama folder; plain CI does not pass it.
       - name: Build installer
         working-directory: app
-        run: npx tauri build --bundles nsis
+        run: npx tauri build --bundles nsis --config src-tauri/tauri.bundle.conf.json
+      - name: Smoke test llama-server
+        shell: powershell
+        run: powershell -NoProfile -File app\scripts\smoke-llama.ps1 -Dir app\src-tauri\target\release\llama
       - name: Release files
         shell: bash
         run: |
@@ -57,6 +84,24 @@ jobs:
           (cd app && npm sbom --sbom-format cyclonedx > ../out/sbom-npm.cdx.json)
           (cd app/src-tauri && cargo cyclonedx --format json --override-filename sbom-cargo.cdx && mv sbom-cargo.cdx.json ../../out/)
           (cd app/src-tauri && cargo about generate about.hbs > ../../out/THIRD-PARTY-NOTICES.txt)
+          {
+            echo
+            echo "================================================================"
+            echo "llama.cpp $LLAMA_TAG (llama-server and its libraries, bundled in the llama folder)"
+            echo "================================================================"
+            cat tools/llama/LICENSE-llama.cpp
+            echo
+            echo "================================================================"
+            echo "LLVM OpenMP runtime (libomp.dll). Full text in llama/LICENSE-LLVM-OpenMP"
+            echo "================================================================"
+            cat tools/llama/bin/LICENSE-LLVM-OpenMP
+          } >> out/THIRD-PARTY-NOTICES.txt
+          cat > out/sbom-llama.cdx.json <<JSON
+          {"bomFormat":"CycloneDX","specVersion":"1.5","version":1,"components":[
+          {"type":"application","name":"llama.cpp","version":"$LLAMA_TAG","licenses":[{"license":{"id":"MIT"}}],"hashes":[{"alg":"SHA-256","content":"$LLAMA_SHA256"}],"externalReferences":[{"type":"distribution","url":"https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA_TAG/$LLAMA_ZIP"}]},
+          {"type":"library","name":"LLVM OpenMP runtime (libomp)","licenses":[{"license":{"id":"Apache-2.0"}}]}
+          ]}
+          JSON
           # Release notes: commits since the previous v* tag, or the last 30 if there is none.
           version=$(node -p "require('./app/src-tauri/tauri.conf.json').version")
           prev=$(git describe --tags --abbrev=0 --match 'v*' "${GITHUB_SHA}^" 2>/dev/null || true)
@@ -75,9 +120,11 @@ jobs:
           # Portable zip (question 9): the release exe has the UI embedded, so it runs without the installer.
           mkdir portable
           cp app/src-tauri/target/release/app.exe portable/Qaebo.exe
+          cp -r app/src-tauri/target/release/llama portable/llama
           cp LICENSE out/THIRD-PARTY-NOTICES.txt portable/
           powershell -NoProfile -Command "Compress-Archive -Path portable/* -DestinationPath out/Qaebo_${version}_x64-portable.zip"
           (cd out && sha256sum * > SHA256SUMS && cat SHA256SUMS)
+          ls -l out | awk '{print $5, $9}'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: qaebo-windows
