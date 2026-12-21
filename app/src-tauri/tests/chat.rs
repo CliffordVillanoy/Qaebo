@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use app_lib::chat::engine::{ChatEngine, Poll, SendError};
 use app_lib::chat::supervisor::{FAILS_BEFORE_RESTART, Health, Shared, Supervisor};
-use app_lib::chat::{Mode, Role, Turn};
+use app_lib::chat::{Mode, Role, Style, Turn};
 use app_lib::manager::ModelManager;
 use app_lib::models::ModelSpec;
 use app_lib::sidecar::Endpoint;
@@ -62,6 +62,7 @@ struct Reply {
     text: String,
     end: Option<&'static str>,
     error: Option<&'static str>,
+    kind: Option<&'static str>,
     trimmed_polls: usize,
 }
 
@@ -70,6 +71,7 @@ fn collect(engine: &ChatEngine, id: u64) -> Reply {
         text: String::new(),
         end: None,
         error: None,
+        kind: None,
         trimmed_polls: 0,
     };
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -79,11 +81,13 @@ fn collect(engine: &ChatEngine, id: u64) -> Reply {
             trimmed,
             end,
             error,
+            kind,
         } = engine.poll(id).expect("current run");
         reply.text.push_str(&delta);
         reply.trimmed_polls += usize::from(trimmed);
         reply.end = end;
         reply.error = error;
+        reply.kind = kind;
         if end.is_some() || error.is_some() {
             return reply;
         }
@@ -94,7 +98,7 @@ fn collect(engine: &ChatEngine, id: u64) -> Reply {
 
 fn ask(manager: &ModelManager, engine: &ChatEngine, mode: Mode, turns: Vec<Turn>) -> Reply {
     let id = engine
-        .send(manager.endpoint().unwrap(), mode, turns)
+        .send(manager.endpoint().unwrap(), mode, Style::Default, turns)
         .unwrap();
     collect(engine, id)
 }
@@ -134,7 +138,12 @@ fn stop_keeps_the_text_so_far() {
     let manager = manager("stop");
     let engine = ChatEngine::default();
     let id = engine
-        .send(manager.endpoint().unwrap(), Mode::Test, vec![user("SLOW")])
+        .send(
+            manager.endpoint().unwrap(),
+            Mode::Test,
+            Style::Default,
+            vec![user("SLOW")],
+        )
         .unwrap();
     let mut text = String::new();
     while text.is_empty() {
@@ -197,7 +206,9 @@ fn a_wrong_token_is_refused() {
         port: real.port,
         token: "not-the-token".into(),
     };
-    let id = engine.send(wrong, Mode::Test, vec![user("hi")]).unwrap();
+    let id = engine
+        .send(wrong, Mode::Test, Style::Default, vec![user("hi")])
+        .unwrap();
     assert_eq!(collect(&engine, id).error, Some("brain"));
 }
 
@@ -207,7 +218,12 @@ fn long_input_is_trimmed_once_and_the_most_recent_part_is_sent() {
     let engine = ChatEngine::default();
     let text = format!("START{}ECHO END", "x".repeat(20_000));
     let id = engine
-        .send(manager.endpoint().unwrap(), Mode::Test, vec![user(&text)])
+        .send(
+            manager.endpoint().unwrap(),
+            Mode::Test,
+            Style::Default,
+            vec![user(&text)],
+        )
         .unwrap();
     let reply = collect(&engine, id);
     assert_eq!(reply.trimmed_polls, 1);
@@ -221,9 +237,14 @@ fn a_second_reply_cannot_start_while_one_runs() {
     let engine = ChatEngine::default();
     let endpoint = manager.endpoint().unwrap();
     let id = engine
-        .send(endpoint.clone(), Mode::Test, vec![user("SLOW")])
+        .send(
+            endpoint.clone(),
+            Mode::Test,
+            Style::Default,
+            vec![user("SLOW")],
+        )
         .unwrap();
-    let second = engine.send(endpoint, Mode::Test, vec![user("hi")]);
+    let second = engine.send(endpoint, Mode::Test, Style::Default, vec![user("hi")]);
     assert_eq!(second, Err(SendError::Busy));
     engine.stop(id);
     collect(&engine, id);
@@ -254,4 +275,163 @@ fn a_killed_server_is_restarted_and_chat_works_again() {
     assert_eq!(shared.health(), Health::Ok);
     let reply = ask(&manager, &engine, Mode::Test, vec![user("hello")]);
     assert_eq!(reply.end, Some("done"));
+}
+
+// ---- SPEC-009: structured artifacts ----
+
+/// Request text, mode, and the heading and category of the result, for each of the four kinds.
+const KINDS: [(&str, Mode, &str, &str); 4] = [
+    (
+        "Draft test cases for login",
+        Mode::Test,
+        "# Test cases",
+        "Test cases",
+    ),
+    (
+        "Plan my testing for checkout",
+        Mode::Plan,
+        "# Test plans",
+        "Test plans",
+    ),
+    (
+        "Review the requirement and find gaps",
+        Mode::Plan,
+        "# Requirement analysis",
+        "Requirement analysis",
+    ),
+    (
+        "Write a test strategy for the app",
+        Mode::Plan,
+        "# Test strategy",
+        "Test strategy",
+    ),
+];
+
+#[test]
+fn each_artifact_kind_returns_validated_markdown_with_its_category() {
+    let manager = manager("kinds");
+    let engine = ChatEngine::default();
+    for (request, mode, heading, category) in KINDS {
+        let reply = ask(&manager, &engine, mode, vec![user(request)]);
+        assert_eq!(reply.error, None, "{request}");
+        assert_eq!(reply.end, Some("done"));
+        assert!(reply.text.starts_with(heading), "{request}: {}", reply.text);
+        assert_eq!(reply.kind, Some(category));
+        assert!(!reply.text.contains('{'), "no raw JSON reaches the UI");
+    }
+}
+
+#[test]
+fn a_plain_request_is_not_an_artifact() {
+    let manager = manager("plainkind");
+    let engine = ChatEngine::default();
+    let reply = ask(
+        &manager,
+        &engine,
+        Mode::Test,
+        vec![user("what is boundary testing?")],
+    );
+    assert_eq!(reply.kind, None);
+    assert_eq!(reply.text, "one two three four five six");
+}
+
+#[test]
+fn invalid_output_is_never_shown_and_gives_the_format_error() {
+    let manager = manager("invalid");
+    let engine = ChatEngine::default();
+    for switch in [
+        "BADSCHEMA",
+        "WRONGTYPE",
+        "BADENUM",
+        "OVERSIZE",
+        "PROSE",
+        "TRUNCATED",
+    ] {
+        for (request, mode, _, _) in KINDS {
+            // BADENUM only exists in test cases; for the others it leaves valid output, so skip them.
+            if switch == "BADENUM" && mode != Mode::Test {
+                continue;
+            }
+            let reply = ask(
+                &manager,
+                &engine,
+                mode,
+                vec![user(&format!("{request} {switch}"))],
+            );
+            assert_eq!(reply.error, Some("format"), "{request} {switch}");
+            assert_eq!(reply.text, "", "{request} {switch}");
+        }
+    }
+}
+
+#[test]
+fn hostile_text_in_the_output_stays_inert() {
+    let manager = manager("hostile");
+    let engine = ChatEngine::default();
+    for (request, mode, _, _) in KINDS {
+        let reply = ask(
+            &manager,
+            &engine,
+            mode,
+            vec![user(&format!("{request} HOSTILE"))],
+        );
+        assert_eq!(reply.error, None, "{request}");
+        assert!(
+            !reply.text.contains('<') && !reply.text.contains('>'),
+            "{}",
+            reply.text
+        );
+        assert!(
+            !reply.text.replace("\\]", "").contains("]("),
+            "{}",
+            reply.text
+        );
+    }
+}
+
+#[test]
+fn stop_discards_a_structured_reply() {
+    let manager = manager("structstop");
+    let engine = ChatEngine::default();
+    let id = engine
+        .send(
+            manager.endpoint().unwrap(),
+            Mode::Test,
+            Style::Default,
+            vec![user("Draft test cases SLOW")],
+        )
+        .unwrap();
+    sleep(Duration::from_millis(300));
+    engine.stop(id);
+    let reply = collect(&engine, id);
+    assert_eq!(reply.end, Some("stopped"));
+    assert_eq!(reply.text, "", "partial JSON is never shown");
+}
+
+#[test]
+fn every_style_gets_the_same_schema_result() {
+    let manager = manager("styles");
+    let engine = ChatEngine::default();
+    let mut results = Vec::new();
+    for style in [
+        Style::Default,
+        Style::Concise,
+        Style::Formal,
+        Style::Explanatory,
+    ] {
+        let id = engine
+            .send(
+                manager.endpoint().unwrap(),
+                Mode::Test,
+                style,
+                vec![user("Draft test cases for login")],
+            )
+            .unwrap();
+        results.push(collect(&engine, id).text);
+    }
+    assert!(
+        results
+            .iter()
+            .all(|text| text == &results[0] && text.starts_with("# Test cases"))
+    );
 }

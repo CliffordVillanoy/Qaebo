@@ -8,10 +8,11 @@ use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 
-use super::context::{INPUT_BUDGET_TOKENS, estimate_tokens, fit};
-use super::modes::{request_body, system_prompt};
+use super::artifacts::{self, Kind};
+use super::context::{INPUT_BUDGET_TOKENS, STRUCTURED_INPUT_BUDGET_TOKENS, estimate_tokens, fit};
+use super::modes::{prompt_for, request_body};
 use super::stream::{self, Finish};
-use super::{Mode, Turn};
+use super::{Mode, Role, Style, Turn};
 use crate::sidecar::Endpoint;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -41,6 +42,8 @@ struct Run {
     shared: Arc<Mutex<Shared>>,
     trimmed: bool,
     trim_reported: bool,
+    /// The structured artifact being written, if the request asked for one (SPEC-009).
+    kind: Option<Kind>,
 }
 
 /// What the UI gets on each poll.
@@ -54,6 +57,8 @@ pub struct Poll {
     pub end: Option<&'static str>,
     /// Id of the frozen error entry, when the reply failed.
     pub error: Option<&'static str>,
+    /// Artifacts category of a structured result (Save files it there), else none.
+    pub kind: Option<&'static str>,
 }
 
 #[derive(Default)]
@@ -63,14 +68,30 @@ pub struct ChatEngine {
 }
 
 impl ChatEngine {
-    pub fn send(&self, endpoint: Endpoint, mode: Mode, turns: Vec<Turn>) -> Result<u64, SendError> {
+    pub fn send(
+        &self,
+        endpoint: Endpoint,
+        mode: Mode,
+        style: Style,
+        turns: Vec<Turn>,
+    ) -> Result<u64, SendError> {
         let mut slot = self.run.lock().expect("run lock");
         if slot.as_ref().is_some_and(|run| !run.finished()) {
             return Err(SendError::Busy);
         }
-        let budget = INPUT_BUDGET_TOKENS.saturating_sub(estimate_tokens(&system_prompt(mode)));
+        // Only a fresh user request can start an artifact: a trailing assistant turn is a Resume of a plain reply.
+        let kind = turns
+            .last()
+            .filter(|turn| turn.role == Role::User)
+            .and_then(|turn| artifacts::classify(mode, &turn.text));
+        let limit = if kind.is_some() {
+            STRUCTURED_INPUT_BUDGET_TOKENS
+        } else {
+            INPUT_BUDGET_TOKENS
+        };
+        let budget = limit.saturating_sub(estimate_tokens(&prompt_for(mode, kind, style)));
         let fitted = fit(turns, budget);
-        let body = request_body(mode, &fitted.turns);
+        let body = request_body(mode, &fitted.turns, kind, style);
 
         let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         let cancel = Arc::new(AtomicBool::new(false));
@@ -81,8 +102,9 @@ impl ChatEngine {
             shared: Arc::clone(&shared),
             trimmed: fitted.trimmed,
             trim_reported: false,
+            kind,
         });
-        std::thread::spawn(move || work(id, &endpoint, &body, &cancel, &shared));
+        std::thread::spawn(move || work(id, &endpoint, &body, kind, &cancel, &shared));
         Ok(id)
     }
 
@@ -107,6 +129,7 @@ impl ChatEngine {
             trimmed,
             end,
             error,
+            kind: run.kind.map(Kind::category),
         })
     }
 
@@ -125,18 +148,37 @@ impl Run {
     }
 }
 
-fn work(id: u64, endpoint: &Endpoint, body: &str, cancel: &AtomicBool, shared: &Mutex<Shared>) {
+fn work(
+    id: u64,
+    endpoint: &Endpoint,
+    body: &str,
+    kind: Option<Kind>,
+    cancel: &AtomicBool,
+    shared: &Mutex<Shared>,
+) {
+    // A structured reply is kept apart until it is checked: the UI never sees raw or partial JSON.
+    let mut raw = String::new();
     let result = catch_unwind(AssertUnwindSafe(|| {
-        stream::run(endpoint, body, cancel, &mut |piece| {
-            shared.lock().expect("shared lock").text.push_str(piece);
+        stream::run(endpoint, body, cancel, &mut |piece| match kind {
+            Some(_) => raw.push_str(piece),
+            None => shared.lock().expect("shared lock").text.push_str(piece),
         })
     }));
-    let outcome = match result {
-        Ok(Ok(Finish::Stop)) => Outcome::Done,
-        Ok(Ok(Finish::Length)) => Outcome::Capped,
-        Ok(Ok(Finish::Cancelled)) => Outcome::Stopped,
-        Ok(Err(error)) => Outcome::Failed(error.code()),
-        Err(_) => Outcome::Failed("brain"),
+    let outcome = match (result, kind) {
+        (Ok(Ok(Finish::Stop)), Some(kind)) => match artifacts::validate_and_render(kind, &raw) {
+            Ok(markdown) => {
+                shared.lock().expect("shared lock").text = markdown;
+                Outcome::Done
+            }
+            Err(_) => Outcome::Failed("format"),
+        },
+        // Cut off at the length cap, so the JSON is incomplete: not a result.
+        (Ok(Ok(Finish::Length)), Some(_)) => Outcome::Failed("format"),
+        (Ok(Ok(Finish::Stop)), None) => Outcome::Done,
+        (Ok(Ok(Finish::Length)), None) => Outcome::Capped,
+        (Ok(Ok(Finish::Cancelled)), _) => Outcome::Stopped,
+        (Ok(Err(error)), _) => Outcome::Failed(error.code()),
+        (Err(_), _) => Outcome::Failed("brain"),
     };
     let mut shared = shared.lock().expect("shared lock");
     // Codes and counts only: never the text.

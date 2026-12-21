@@ -15,6 +15,8 @@ export interface Poll {
   trimmed: boolean;
   end: 'done' | 'capped' | 'stopped' | null;
   error: ChatErrorId | null;
+  /** Artifacts category when the reply is a validated structured result (SPEC-009); Save files it there. */
+  kind: string | null;
 }
 export type Health = 'ok' | 'recovering' | 'down';
 
@@ -32,7 +34,7 @@ export function makeChatApi(invoke: Invoke | undefined) {
   return {
     available: invoke !== undefined,
     /** Starts a reply and returns its id. A last turn from the assistant is the part already shown (Resume). */
-    send: (mode: Mode, turns: Turn[]) => call<number>('chat_send', { request: { mode, turns } }),
+    send: (mode: Mode, turns: Turn[], style: string) => call<number>('chat_send', { request: { mode, style, turns } }),
     poll: (id: number) => call<Poll>('chat_poll', { id }),
     stop: (id: number) => call<null>('chat_stop', { id }),
     health: () => call<Health>('chat_health'),
