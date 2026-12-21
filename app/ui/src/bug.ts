@@ -4,7 +4,9 @@ import type { Question } from './urgent.js';
 
 export type BugKey = 'platform' | 'layer' | 'env' | 'build' | 'sev' | 'pri' | 'steps' | 'exp' | 'act';
 export type BugAnswers = Partial<Record<BugKey, string>>;
-export interface BugQuestion extends Question { key: BugKey }
+export interface BugQuestion extends Question {
+  key: BugKey;
+}
 
 /** Typing "bug ticket", "bug report", "defect" or "write up this bug" starts the flow in any mode. */
 export const BUG_RE = /bug ticket|bug report|defect|write up (this|the|a) bug/i;
@@ -12,13 +14,15 @@ export const BUG_RE = /bug ticket|bug report|defect|write up (this|the|a) bug/i;
 export const BUG_COPY = {
   intro: 'Got it. I will ask a few quick questions so the ticket is ready for Jira. You can skip any of them.',
   progress: 'Writing the ticket…',
-  copy: 'Copy ticket', save: 'Save',
+  copy: 'Copy ticket',
+  save: 'Save',
   saved: 'Saved to Artifacts › Bug tickets',
   notGiven: 'Not provided',
   attach: 'Attach before filing',
   attachItems: ['Screenshot or screen recording', 'Console, network or server log'],
   fields: { platform: 'Platform', env: 'Environment', build: 'Build/version', sev: 'Severity', pri: 'Priority', steps: 'Steps to reproduce', exp: 'Expected result', act: 'Actual result' },
-  basis: 'Based on your answers.', basisSkipped: 'Some answers were skipped.',
+  basis: 'Based on your answers.',
+  basisSkipped: 'Some answers were skipped.',
 };
 
 const SEV = ['Critical', 'High', 'Medium', 'Low'];
@@ -56,25 +60,68 @@ export function bugSummary(a: BugAnswers): (string | undefined)[] {
 export interface Ticket {
   title: string;
   platform: string; // e.g. "Web · Frontend"
-  env?: string; build?: string; sev?: string; pri?: string; steps?: string; exp?: string; act?: string;
+  env?: string;
+  build?: string;
+  sev?: string;
+  pri?: string;
+  steps?: string;
+  exp?: string;
+  act?: string;
   basis: string;
   saved?: boolean;
 }
 
 function numbered(text: string): string {
-  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+  const lines = text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
   return lines.some((l) => /^\d+[.)]/.test(l)) ? lines.join('\n') : lines.map((l, i) => `${i + 1}. ${l}`).join('\n');
 }
 
 // Words that are not the subject: prepositions, articles and request verbs ("write a bug for ...").
-const STOP = new Set(['in', 'on', 'the', 'a', 'an', 'for', 'of', 'at', 'to', 'with', 'about', 'this', 'that', 'write', 'draft', 'log', 'file', 'raise', 'create', 'make', 'report', 'ticket', 'bug', 'up', 'please']);
+const STOP = new Set([
+  'in',
+  'on',
+  'the',
+  'a',
+  'an',
+  'for',
+  'of',
+  'at',
+  'to',
+  'with',
+  'about',
+  'this',
+  'that',
+  'write',
+  'draft',
+  'log',
+  'file',
+  'raise',
+  'create',
+  'make',
+  'report',
+  'ticket',
+  'bug',
+  'up',
+  'please',
+]);
 
 /** "Area - what went wrong - condition", about 80 characters. The area is the first topic word of what the user typed. */
 function summaryLine(a: BugAnswers, topic: string, platform: string): string {
-  const first = (t?: string) => (t ?? '').split(/(?<=[.!?])\s|\n/)[0].trim().replace(/[.!?]$/, '');
+  const first = (t?: string) =>
+    (t ?? '')
+      .split(/(?<=[.!?])\s|\n/)[0]
+      .trim()
+      .replace(/[.!?]$/, '');
   const wrong = first(a.act).replace(/^(the|a|an)\s+/i, '');
   if (!wrong) return first(a.exp) || `Bug in ${a.platform ?? 'the product'}`; // too little info
-  const word = topic.replace(BUG_RE, ' ').replace(/^[\s:,-]+/, '').split(/[\s:,]+/).find((w) => w && !STOP.has(w.toLowerCase()));
+  const word = topic
+    .replace(BUG_RE, ' ')
+    .replace(/^[\s:,-]+/, '')
+    .split(/[\s:,]+/)
+    .find((w) => w && !STOP.has(w.toLowerCase()));
   const area = word ? word[0].toUpperCase() + word.slice(1) : platform;
   const cond = a.env ? ` - in ${a.env}` : '';
   const max = 80 - area.length - cond.length - 6;
@@ -84,17 +131,39 @@ function summaryLine(a: BugAnswers, topic: string, platform: string): string {
 export function makeTicket(a: BugAnswers, topic = ''): Ticket {
   const platform = [a.platform, a.layer].filter(Boolean).join(' · ') || BUG_COPY.notGiven;
   const skipped = (['platform', 'env', 'build', 'sev', 'pri', 'steps', 'exp', 'act'] as BugKey[]).some((k) => !a[k]);
-  return { title: summaryLine(a, topic, platform), platform, env: a.env, build: a.build, sev: a.sev, pri: a.pri, steps: a.steps ? numbered(a.steps) : undefined, exp: a.exp, act: a.act, basis: skipped ? BUG_COPY.basisSkipped : BUG_COPY.basis };
+  return {
+    title: summaryLine(a, topic, platform),
+    platform,
+    env: a.env,
+    build: a.build,
+    sev: a.sev,
+    pri: a.pri,
+    steps: a.steps ? numbered(a.steps) : undefined,
+    exp: a.exp,
+    act: a.act,
+    basis: skipped ? BUG_COPY.basisSkipped : BUG_COPY.basis,
+  };
 }
 
 /** Plain text in Jira field order, for Copy ticket. */
 export function ticketText(t: Ticket): string {
   const n = BUG_COPY.notGiven;
   return [
-    `Summary: ${t.title}`, `Platform: ${t.platform}`, `Environment: ${t.env ?? n}`, `Build/version: ${t.build ?? n}`, `Severity: ${t.sev ?? n}`, `Priority: ${t.pri ?? n}`, '',
-    'Steps to reproduce:', t.steps ?? n, '',
-    'Expected result:', t.exp ?? n, '',
-    'Actual result:', t.act ?? n,
+    `Summary: ${t.title}`,
+    `Platform: ${t.platform}`,
+    `Environment: ${t.env ?? n}`,
+    `Build/version: ${t.build ?? n}`,
+    `Severity: ${t.sev ?? n}`,
+    `Priority: ${t.pri ?? n}`,
+    '',
+    'Steps to reproduce:',
+    t.steps ?? n,
+    '',
+    'Expected result:',
+    t.exp ?? n,
+    '',
+    'Actual result:',
+    t.act ?? n,
   ].join('\n');
 }
 
@@ -105,19 +174,43 @@ export function buildTicket(t: Ticket, act: { copy(): void; save(): void }): HTM
   const sev = t.sev ? h('span', { class: `risk ${SEV_RISK[t.sev]?.[0] ?? 'medium'}` }, h('span', { 'aria-hidden': 'true' }, SEV_RISK[t.sev]?.[1] ?? '◆'), ' ', t.sev) : miss();
   const pri = t.pri ? h('span', { class: 'pri' }, t.pri) : miss();
   const title = h('input', { class: 'tk-title-in', type: 'text', 'aria-label': 'Summary', value: t.title });
-  title.addEventListener('input', () => { t.title = title.value; });
+  title.addEventListener('input', () => {
+    t.title = title.value;
+  });
   const sec = (label: string, body: Node) => h('section', { class: 'tk-sec' }, h('h4', {}, label), body);
-  const text = (v: string | undefined, pre = false) => v ? h(pre ? 'pre' : 'p', {}, v) : h('p', {}, miss());
+  const text = (v: string | undefined, pre = false) => (v ? h(pre ? 'pre' : 'p', {}, v) : h('p', {}, miss()));
   const F = BUG_COPY.fields;
-  return h('article', { class: 'tk', 'aria-label': 'Bug ticket' },
+  return h(
+    'article',
+    { class: 'tk', 'aria-label': 'Bug ticket' },
     h('header', { class: 'tk-head' }, title),
-    h('dl', { class: 'tk-grid' }, h('dt', {}, F.platform), h('dd', {}, t.platform), h('dt', {}, F.env), h('dd', {}, t.env ?? miss()), h('dt', {}, F.build), h('dd', {}, t.build ?? miss()), h('dt', {}, F.sev), h('dd', {}, sev), h('dt', {}, F.pri), h('dd', {}, pri)),
+    h(
+      'dl',
+      { class: 'tk-grid' },
+      h('dt', {}, F.platform),
+      h('dd', {}, t.platform),
+      h('dt', {}, F.env),
+      h('dd', {}, t.env ?? miss()),
+      h('dt', {}, F.build),
+      h('dd', {}, t.build ?? miss()),
+      h('dt', {}, F.sev),
+      h('dd', {}, sev),
+      h('dt', {}, F.pri),
+      h('dd', {}, pri),
+    ),
     h('p', { class: 'tk-basis' }, t.basis),
     sec(F.steps, text(t.steps, true)),
     sec(F.exp, text(t.exp)),
     sec(F.act, text(t.act)),
-    sec(BUG_COPY.attach, h('ul', { class: 'ev' }, ...BUG_COPY.attachItems.map((l) => h('li', {}, h('label', {}, h('input', { type: 'checkbox', class: 'uc-check' }), h('span', { class: 'uc-text' }, l)))))),
-    h('footer', { class: 'uc-foot' },
+    sec(
+      BUG_COPY.attach,
+      h('ul', { class: 'ev' }, ...BUG_COPY.attachItems.map((l) => h('li', {}, h('label', {}, h('input', { type: 'checkbox', class: 'uc-check' }), h('span', { class: 'uc-text' }, l))))),
+    ),
+    h(
+      'footer',
+      { class: 'uc-foot' },
       h('button', { class: 'btn primary', type: 'button', onclick: () => act.copy() }, BUG_COPY.copy),
-      h('button', { class: 'uc-save', type: 'button', title: BUG_COPY.save, 'aria-label': BUG_COPY.save, onclick: () => act.save() }, icon('save-doc'))));
+      h('button', { class: 'uc-save', type: 'button', title: BUG_COPY.save, 'aria-label': BUG_COPY.save, onclick: () => act.save() }, icon('save-doc')),
+    ),
+  );
 }

@@ -18,3 +18,8 @@ app/spike/
 Thumbs.db
 .DS_Store
 .vscode/
+
+# local tool caches (npm, Playwright browsers)
+.cache/
+app/ui/test-results/
+app/ui/playwright-report/

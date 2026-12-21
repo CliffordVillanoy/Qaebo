@@ -4,10 +4,18 @@
 import { tauriInvoke, type Result } from './modelapi.js';
 import type { Mode } from './copy.js';
 
-export interface Turn { role: 'user' | 'assistant'; text: string }
+export interface Turn {
+  role: 'user' | 'assistant';
+  text: string;
+}
 /** Id of a frozen error entry. */
 export type ChatErrorId = 'brain' | 'format' | 'ram' | 'busy';
-export interface Poll { delta: string; trimmed: boolean; end: 'done' | 'capped' | 'stopped' | null; error: ChatErrorId | null }
+export interface Poll {
+  delta: string;
+  trimmed: boolean;
+  end: 'done' | 'capped' | 'stopped' | null;
+  error: ChatErrorId | null;
+}
 export type Health = 'ok' | 'recovering' | 'down';
 
 type Invoke = (command: string, args?: object) => Promise<unknown>;
@@ -15,7 +23,11 @@ type Invoke = (command: string, args?: object) => Promise<unknown>;
 export function makeChatApi(invoke: Invoke | undefined) {
   const call = async <T>(command: string, args: object = {}): Promise<Result<T>> => {
     if (!invoke) return { ok: false, error: 'unavailable' };
-    try { return { ok: true, value: (await invoke(command, args)) as T }; } catch (error) { return { ok: false, error: String(error) }; }
+    try {
+      return { ok: true, value: (await invoke(command, args)) as T };
+    } catch (error) {
+      return { ok: false, error: String(error) };
+    }
   };
   return {
     available: invoke !== undefined,
@@ -30,7 +42,16 @@ export function makeChatApi(invoke: Invoke | undefined) {
 
 export const chatApi = makeChatApi(tauriInvoke);
 
-interface Shown { role: 'user' | 'qaebo' | 'divider'; text: string; card?: unknown; ticket?: unknown; question?: boolean; summary?: unknown; bare?: boolean; analysis?: boolean }
+interface Shown {
+  role: 'user' | 'qaebo' | 'divider';
+  text: string;
+  card?: unknown;
+  ticket?: unknown;
+  question?: boolean;
+  summary?: unknown;
+  bare?: boolean;
+  analysis?: boolean;
+}
 
 /** The messages the model should see: user text and real answers, not dividers, cards, questions or status lines. */
 export function turnsFrom(msgs: Shown[]): Turn[] {

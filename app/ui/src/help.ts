@@ -3,15 +3,19 @@ import { h, icon } from './dom.js';
 
 const kbd = (...k: string[]) => h('span', { class: 'hp-k' }, ...k.map((x) => h('kbd', {}, x)));
 const step = (ic: string | number, title: string, text: string, ex?: string) =>
-  h('div', { class: 'hp-row' },
+  h(
+    'div',
+    { class: 'hp-row' },
     h('span', { class: 'hp-i' + (typeof ic === 'number' ? ' n' : '') }, typeof ic === 'number' ? String(ic) : icon(ic)),
-    h('div', {}, h('b', {}, title), h('span', { class: 'hp-t' }, text), ex ? h('em', { class: 'hp-try' }, `“${ex}”`) : null));
+    h('div', {}, h('b', {}, title), h('span', { class: 'hp-t' }, text), ex ? h('em', { class: 'hp-try' }, `“${ex}”`) : null),
+  );
 const sec = (t: string) => h('h3', { class: 'hp-sec' }, t);
-const keys = (rows: [string, string[]][]) =>
-  h('div', { class: 'hp-keys' }, ...rows.flatMap(([t, k]) => [h('div', {}, t), kbd(...k)]));
+const keys = (rows: [string, string[]][]) => h('div', { class: 'hp-keys' }, ...rows.flatMap(([t, k]) => [h('div', {}, t), kbd(...k)]));
 
 export function buildHelpPane(openPrivacy: () => void): HTMLElement {
-  return h('div', { class: 'hp' },
+  return h(
+    'div',
+    { class: 'hp' },
     h('p', { class: 'hp-intro' }, 'Qaebo helps you test faster. It works on this computer, so nothing you type leaves it.'),
     sec('Get started'),
     step(1, 'Pick a mode', 'Open Menu, then Modes. Test, Plan and Note change what Qaebo writes.'),
@@ -37,9 +41,16 @@ export function buildHelpPane(openPrivacy: () => void): HTMLElement {
     step('monitor', 'Notch mode', 'Settings, Notch mode keeps Qaebo at the top of the screen. Click Qaebo to open or close it.'),
     step('menu-lines', 'Move Qaebo', 'Hold and drag, or press Alt with an arrow key. Add Shift to go further. Not available in Notch mode.'),
     sec('Keyboard shortcuts'),
-    keys([['Send', ['Enter']], ['New line', ['Shift', 'Enter']], ['Switch mode', ['Alt', '1', '2', '3']], ['New chat', ['Ctrl', 'N']],
-      ['Dictation', ['Ctrl', 'Shift', 'M']], ['Stop or close', ['Esc']]]),
+    keys([
+      ['Send', ['Enter']],
+      ['New line', ['Shift', 'Enter']],
+      ['Switch mode', ['Alt', '1', '2', '3']],
+      ['New chat', ['Ctrl', 'N']],
+      ['Dictation', ['Ctrl', 'Shift', 'M']],
+      ['Stop or close', ['Esc']],
+    ]),
     sec('Privacy'),
     step('folder', 'Your data stays on this computer', 'Qaebo has no cloud AI and sends nothing you write. See what is stored and every connection Qaebo can make.'),
-    h('button', { class: 'lnk hp-link', type: 'button', onclick: openPrivacy }, 'About privacy ›'));
+    h('button', { class: 'lnk hp-link', type: 'button', onclick: openPrivacy }, 'About privacy ›'),
+  );
 }

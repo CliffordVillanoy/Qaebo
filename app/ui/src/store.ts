@@ -7,7 +7,14 @@ import { storage } from './storageapi.js';
 
 // localStorage only mirrors the settings so the theme is right on the first paint; storage is the source of truth.
 const KEY = 'qaebo-proto-settings';
-const state: { theme: Theme; motion: Motion; response: Response; nudges: Nudges; notch: boolean; shiftAlert: boolean } = { theme: 'system', motion: 'system', response: 'default', nudges: 'default', notch: false, shiftAlert: true };
+const state: { theme: Theme; motion: Motion; response: Response; nudges: Nudges; notch: boolean; shiftAlert: boolean } = {
+  theme: 'system',
+  motion: 'system',
+  response: 'default',
+  nudges: 'default',
+  notch: false,
+  shiftAlert: true,
+};
 const listeners = new Set<() => void>();
 const mq = matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -20,7 +27,11 @@ function merge(saved: Record<string, any>): void {
   if (typeof saved.notch === 'boolean') state.notch = saved.notch;
   if (typeof saved.shiftAlert === 'boolean') state.shiftAlert = saved.shiftAlert;
 }
-try { merge(JSON.parse(localStorage.getItem(KEY) ?? '{}')); } catch { /* no saved settings */ }
+try {
+  merge(JSON.parse(localStorage.getItem(KEY) ?? '{}'));
+} catch {
+  /* no saved settings */
+}
 
 /** Loads the saved settings (desktop app). Storage holds text, so true/false come back as words. */
 export async function loadSettings(): Promise<void> {
@@ -32,17 +43,25 @@ export async function loadSettings(): Promise<void> {
 }
 
 export const settings = state;
-export const onSettings = (fn: () => void): void => { listeners.add(fn); };
+export const onSettings = (fn: () => void): void => {
+  listeners.add(fn);
+};
 
 export function apply(): void {
   const root = document.documentElement;
-  if (state.theme === 'system') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', state.theme);
-  if (state.motion === 'system') root.removeAttribute('data-motion'); else root.setAttribute('data-motion', state.motion);
+  if (state.theme === 'system') root.removeAttribute('data-theme');
+  else root.setAttribute('data-theme', state.theme);
+  if (state.motion === 'system') root.removeAttribute('data-motion');
+  else root.setAttribute('data-motion', state.motion);
 }
 
 export function setSetting<K extends keyof typeof state>(key: K, value: (typeof state)[K]): void {
   state[key] = value;
-  try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* storage unavailable */ }
+  try {
+    localStorage.setItem(KEY, JSON.stringify(state));
+  } catch {
+    /* storage unavailable */
+  }
   void storage.settingSet(String(key), String(value));
   apply();
   listeners.forEach((fn) => fn());
