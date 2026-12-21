@@ -29,6 +29,8 @@ interface Msg {
   text: string;
   acts?: { label: string; fn: () => void; ghost?: boolean }[];
   structured?: boolean;
+  /** Set when the engine is writing a structured artifact: the result arrives whole, not word by word. */
+  kind?: string;
   full?: string;
   resumable?: boolean;
   question?: boolean;
@@ -1686,7 +1688,7 @@ export class Chat {
     const frame = (now: number) => {
       if (!this.generating) return;
       const full = msg.full ?? msg.text; // grows while a real reply is still arriving
-      const n = Math.min(full.length, Math.floor((now - start) * 0.11));
+      const n = msg.kind ? full.length : Math.min(full.length, Math.floor((now - start) * 0.11)); // a validated result is shown whole
       if (n !== msg.text.length) {
         msg.text = full.slice(0, n);
         const live = this.thread.querySelector<HTMLElement>('[data-streaming]');
@@ -1729,11 +1731,11 @@ export class Chat {
     this.renderThread();
     this.syncSend();
     this.thread.setAttribute('aria-busy', 'true');
-    let sent = await chatApi.send(this.mode, turns);
+    let sent = await chatApi.send(this.mode, turns, settings.response);
     // The model chosen last time may still be loading after launch: wait for it instead of failing.
     for (let tries = 0; !sent.ok && sent.error.includes('starting') && tries < 360 && this.generating; tries++) {
       await new Promise((resolve) => window.setTimeout(resolve, 500));
-      if (this.generating) sent = await chatApi.send(this.mode, turns);
+      if (this.generating) sent = await chatApi.send(this.mode, turns, settings.response);
     }
     if (!this.generating) {
       if (sent.ok) void chatApi.stop(sent.value);
@@ -1758,7 +1760,8 @@ export class Chat {
         this.failLive('brain');
         return;
       }
-      const { delta, trimmed, end, error } = polled.value;
+      const { delta, trimmed, end, error, kind } = polled.value;
+      if (kind) msg.kind = kind;
       if (trimmed) this.nudge('long', true); // always told, every time (FR-33)
       if (delta) msg.full = (msg.full ?? '') + delta;
       if (error) {
@@ -1775,6 +1778,8 @@ export class Chat {
 
   /** A failed reply keeps what was shown (Resume) and shows the frozen error entry. */
   private failLive(code: string): void {
+    // A structured result is all or nothing: drop the empty message, "Try again" asks again.
+    if (this.msgs[this.msgs.length - 1]?.kind) this.msgs.pop();
     this.finish(true);
     this.showError(code === 'busy' ? 'brain' : code);
   }
@@ -1803,7 +1808,10 @@ export class Chat {
     this.generating = false;
     this.thread.removeAttribute('aria-busy');
     const last = this.msgs[this.msgs.length - 1];
-    if (stopped && last?.role === 'qaebo' && (live ? !last.analysis : last.full && last.text.length < last.full.length)) last.resumable = true;
+    if (stopped && last?.role === 'qaebo' && last.kind) {
+      // Stop on a structured result: the partial answer is discarded, nothing to resume.
+      Object.assign(last, { text: copy.stopped, full: '', kind: undefined, structured: false });
+    } else if (stopped && last?.role === 'qaebo' && (live ? !last.analysis : last.full && last.text.length < last.full.length)) last.resumable = true;
     if (stopped && last?.analysis && !last.card && !last.ticket) last.text = copy.stopped;
     if (stopped && this.flow) this.cancelFlow();
     this.mascot.set(stopped ? 'idle' : 'success');
@@ -1905,7 +1913,7 @@ export class Chat {
       mode = this.modeLabel();
     this.openDialog(
       buildSaveDialog(
-        { title: titleFrom(prompt || m.text), cat: guessCategory(mode, prompt) },
+        { title: titleFrom(prompt || m.text), cat: m.kind ?? guessCategory(mode, prompt) },
         (title, cat) => {
           const a = addArtifact({ title, cat, mode, prompt, body: m.text });
           this.closeDialog();
@@ -2048,7 +2056,7 @@ export class Chat {
         (b) => {
           if (b === 'Stop') this.stopGenerating();
           else if (b === 'Restart' && chatApi.available) this.maint('restart');
-          else if (b === 'Try again' && e.id === 'format' && paused) this.resume(paused);
+          else if (b === 'Try again' && e.id === 'format') this.tryAgain(paused);
           else later();
           drop();
         },
@@ -2056,6 +2064,12 @@ export class Chat {
       ),
     );
     this.syncStrip();
+  }
+
+  /** "Try again" on the format card: continue a stopped answer, or ask again when there is nothing to continue. */
+  private tryAgain(paused?: Msg): void {
+    if (paused) this.resume(paused);
+    else if (chatApi.available && this.msgs[this.msgs.length - 1]?.role === 'user' && !this.generating) void this.generateLive();
   }
 
   /** About privacy: opened from Settings and Help. Closes the Menu window first so the dialog sits alone. */

@@ -8,10 +8,15 @@ pub const CTX_SIZE: u32 = 4096;
 pub const INPUT_BUDGET_TOKENS: usize = 3000;
 /// Longest reply the model may write, in tokens.
 pub const N_PREDICT: u32 = 1024;
+/// Structured artifacts (SPEC-009) are JSON and need more room for the reply and less for the input.
+pub const STRUCTURED_INPUT_BUDGET_TOKENS: usize = 2000;
+pub const STRUCTURED_N_PREDICT: u32 = 2048;
 /// No tokenizer is bundled, so a token is estimated as four characters.
 const CHARS_PER_TOKEN: usize = 4;
 
 const _: () = assert!(INPUT_BUDGET_TOKENS + N_PREDICT as usize <= CTX_SIZE as usize);
+const _: () =
+    assert!(STRUCTURED_INPUT_BUDGET_TOKENS + STRUCTURED_N_PREDICT as usize <= CTX_SIZE as usize);
 
 pub fn estimate_tokens(text: &str) -> usize {
     text.chars().count().div_ceil(CHARS_PER_TOKEN)

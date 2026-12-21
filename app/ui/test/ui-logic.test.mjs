@@ -303,7 +303,7 @@ test('chat api sends the mode and turns, polls by id, and reports a missing app 
     calls.push([command, args]);
     return 7;
   });
-  await api.send('plan', [{ role: 'user', text: 'hi' }]);
+  await api.send('plan', [{ role: 'user', text: 'hi' }], 'concise');
   await api.poll(7);
   await api.stop(7);
   await api.health();
@@ -312,11 +312,11 @@ test('chat api sends the mode and turns, polls by id, and reports a missing app 
     calls.map((c) => c[0]),
     ['chat_send', 'chat_poll', 'chat_stop', 'chat_health', 'chat_restart'],
   );
-  assert.deepEqual(calls[0][1], { request: { mode: 'plan', turns: [{ role: 'user', text: 'hi' }] } });
+  assert.deepEqual(calls[0][1], { request: { mode: 'plan', style: 'concise', turns: [{ role: 'user', text: 'hi' }] } });
   assert.deepEqual(calls[1][1], { id: 7 });
   const none = makeChatApi(undefined);
   assert.equal(none.available, false);
-  assert.deepEqual(await none.send('test', []), { ok: false, error: 'unavailable' });
+  assert.deepEqual(await none.send('test', [], 'default'), { ok: false, error: 'unavailable' });
 });
 
 test('the model sees user text and real answers only, with a stopped answer as the last turn for Resume', async () => {

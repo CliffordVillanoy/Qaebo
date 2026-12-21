@@ -7,12 +7,15 @@ use tauri::State;
 
 use super::engine::{ChatEngine, Poll};
 use super::supervisor::{Health, Shared};
-use super::{Mode, Turn};
+use super::{Mode, Style, Turn};
 use crate::manager::ModelManager;
 
 #[derive(Deserialize)]
 pub struct SendRequest {
     mode: Mode,
+    /// Settings, Response. Older callers may omit it.
+    #[serde(default)]
+    style: Style,
     turns: Vec<Turn>,
 }
 
@@ -33,7 +36,7 @@ pub fn chat_send(
         "no_model"
     })?;
     engine
-        .send(endpoint, request.mode, request.turns)
+        .send(endpoint, request.mode, request.style, request.turns)
         .map_err(|_| "busy".to_string())
 }
 

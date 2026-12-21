@@ -540,3 +540,55 @@ fn the_log_holds_codes_and_numbers_but_never_titles_prompts_or_content() {
     );
     assert!(!log.to_uppercase().contains("SECRET"), "{log}");
 }
+
+/// SPEC-009: a validated structured result saves as a Markdown file in the folder of its category and is listed.
+#[test]
+fn a_rendered_structured_result_is_saved_under_its_category() {
+    use crate::chat::artifacts::{Kind, validate_and_render};
+    let root = dir("structured");
+    let store = Store::open(&root).unwrap();
+    let samples = [
+        (
+            Kind::TestCases,
+            r#"{"cases":[{"id":"TC-1","title":"Sign in","preconditions":"Account","steps":["Open"],"expected_result":"In","priority":"High","type":"Functional"}]}"#,
+        ),
+        (
+            Kind::TestPlan,
+            r#"{"objectives":["a"],"scope":["b"],"risks":["c"],"approach":["d"],"environments":["e"],"schedule":["f"],"exit_criteria":["g"]}"#,
+        ),
+        (
+            Kind::RequirementAnalysis,
+            r#"{"ambiguities":["a"],"gaps":["b"],"testability":["c"],"missing_acceptance_criteria":["d"],"risks":["e"]}"#,
+        ),
+        (
+            Kind::TestStrategy,
+            r#"{"levels":["a"],"types":["b"],"priorities":["c"],"entry_exit":["d"],"tooling":["e"],"risks":["f"]}"#,
+        ),
+    ];
+    for (id, (kind, raw)) in (1..).zip(samples) {
+        let markdown = validate_and_render(kind, raw).unwrap();
+        store
+            .artifact_save(&artifact(id, "Result", kind.category(), &markdown))
+            .unwrap();
+        let file = root
+            .join("artifacts")
+            .join(kind.category())
+            .join(format!("{id}-result.md"));
+        assert_eq!(fs::read_to_string(file).unwrap(), markdown);
+    }
+    let cats: Vec<String> = store
+        .artifact_list()
+        .unwrap()
+        .into_iter()
+        .map(|a| a.cat)
+        .collect();
+    assert_eq!(cats.len(), 4);
+    for kind in [
+        Kind::TestCases,
+        Kind::TestPlan,
+        Kind::RequirementAnalysis,
+        Kind::TestStrategy,
+    ] {
+        assert!(cats.iter().any(|c| c == kind.category()));
+    }
+}
