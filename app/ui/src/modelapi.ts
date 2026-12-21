@@ -67,7 +67,7 @@ export function folderInfo(check: FolderCheck): FolderInfo {
     path: check.path,
     freeGb: Math.floor(check.free_bytes / 2 ** 30),
     warn: check.cloud ? `${check.cloud} may upload files in this folder.` : '',
-    err: check.issue ? FOLDER_ERRORS[check.issue] ?? FOLDER_ERRORS.bad_name : '',
+    err: check.issue ? (FOLDER_ERRORS[check.issue] ?? FOLDER_ERRORS.bad_name) : '',
   };
 }
 

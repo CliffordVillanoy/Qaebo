@@ -38,9 +38,16 @@ export class Mascot {
   }
 
   /** Onboarding download/check: show the approved Loading art instead of idle. */
-  setLoading(v: boolean): void { if (this.loading !== v) { this.loading = v; this.render(); } }
+  setLoading(v: boolean): void {
+    if (this.loading !== v) {
+      this.loading = v;
+      this.render();
+    }
+  }
 
-  onChange(fn: (s: MascotState) => void): void { this.listeners.add(fn); }
+  onChange(fn: (s: MascotState) => void): void {
+    this.listeners.add(fn);
+  }
 
   set(state: MascotState): void {
     window.clearTimeout(this.timer);
@@ -68,6 +75,8 @@ export class Mascot {
 
   private showGzipped(path: string): void {
     this.pending = path;
-    loadGzipped(path).then((url) => { if (this.pending === path) this.img.setAttribute('src', url); });
+    loadGzipped(path).then((url) => {
+      if (this.pending === path) this.img.setAttribute('src', url);
+    });
   }
 }

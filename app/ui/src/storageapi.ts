@@ -6,7 +6,13 @@ import type { Artifact } from './artifacts.js';
 import type { Note } from './notes.js';
 import type { Task } from './tasks.js';
 
-export interface ChatRecord { id?: number; title: string; when: string; msgs: unknown[] }
+export interface ChatRecord {
+  id?: number;
+  title: string;
+  when: string;
+  updated?: number;
+  msgs: unknown[];
+}
 export type StorageStatus = 'not_ready' | 'ready' | 'needs_repair' | string;
 
 type Invoke = (command: string, args?: object) => Promise<unknown>;
@@ -14,7 +20,11 @@ type Invoke = (command: string, args?: object) => Promise<unknown>;
 export function makeStorageApi(invoke: Invoke | undefined) {
   const call = async <T>(command: string, args: object = {}): Promise<Result<T>> => {
     if (!invoke) return { ok: false, error: 'unavailable' };
-    try { return { ok: true, value: (await invoke(command, args)) as T }; } catch (error) { return { ok: false, error: String(error) }; }
+    try {
+      return { ok: true, value: (await invoke(command, args)) as T };
+    } catch (error) {
+      return { ok: false, error: String(error) };
+    }
   };
   return {
     available: invoke !== undefined,
@@ -42,7 +52,9 @@ export const storage = makeStorageApi(tauriInvoke);
 
 let errorHandler: (code: string) => void = () => {};
 /** The chat registers how a failed save is shown (the catalog "Could not save" toast, or the repair dialog). */
-export const onStorageError = (fn: (code: string) => void): void => { errorHandler = fn; };
+export const onStorageError = (fn: (code: string) => void): void => {
+  errorHandler = fn;
+};
 const QUIET = new Set(['not_ready', 'unavailable']);
 let lastShown = 0;
 function report(code: string): void {
@@ -62,7 +74,10 @@ export function makeSync<T extends { id: number }>(opts: { save: (r: T) => Promi
   let chain: Promise<void> = Promise.resolve();
   return {
     /** The list as loaded from storage: nothing to save yet. */
-    baseline(items: T[]): void { known.clear(); items.forEach((r) => known.set(r.id, key(r))); },
+    baseline(items: T[]): void {
+      known.clear();
+      items.forEach((r) => known.set(r.id, key(r)));
+    },
     flush(items: T[]): Promise<void> {
       const snapshot = items.map((r) => [r, key(r)] as const);
       const ids = new Set(items.map((r) => r.id));
@@ -70,12 +85,14 @@ export function makeSync<T extends { id: number }>(opts: { save: (r: T) => Promi
         for (const [r, text] of snapshot) {
           if (known.get(r.id) === text) continue;
           const res = await opts.save(r);
-          if (res.ok) known.set(r.id, text); else report(res.error);
+          if (res.ok) known.set(r.id, text);
+          else report(res.error);
         }
         for (const id of [...known.keys()]) {
           if (ids.has(id)) continue;
           const res = await opts.remove(id);
-          if (res.ok || res.error === 'not_found') known.delete(id); else report(res.error);
+          if (res.ok || res.error === 'not_found') known.delete(id);
+          else report(res.error);
         }
       });
       return chain;

@@ -37,7 +37,10 @@ test('bugSummary counts steps and marks expected and actual results', () => {
 });
 
 test('makeTicket builds a title of about 80 characters or less from the topic word', () => {
-  const ticket = bug.makeTicket({ platform: 'Web', layer: 'Frontend', env: 'Staging', act: 'The save button does nothing when the form is empty and the user clicks it twice in a row quickly' }, 'Bug in checkout total');
+  const ticket = bug.makeTicket(
+    { platform: 'Web', layer: 'Frontend', env: 'Staging', act: 'The save button does nothing when the form is empty and the user clicks it twice in a row quickly' },
+    'Bug in checkout total',
+  );
   assert.ok(ticket.title.startsWith('Checkout - '));
   assert.ok(ticket.title.length <= 80, `title too long: ${ticket.title.length}`);
   assert.ok(ticket.title.endsWith('- in Staging'));
@@ -135,10 +138,15 @@ test('model api progress and speed helpers', async () => {
 test('model api turns a rejected command into an error code and works without the desktop app', async () => {
   const { makeApi } = await import('../dist/modelapi.js');
   const calls = [];
-  const ok = makeApi(async (command, args) => { calls.push([command, args]); return null; });
+  const ok = makeApi(async (command, args) => {
+    calls.push([command, args]);
+    return null;
+  });
   assert.deepEqual(await ok.startDownload('balanced'), { ok: true, value: null });
   assert.deepEqual(calls, [['model_download_start', { id: 'balanced' }]]);
-  const failing = makeApi(async () => { throw 'not_pinned'; });
+  const failing = makeApi(async () => {
+    throw 'not_pinned';
+  });
   assert.deepEqual(await failing.startDownload('quick'), { ok: false, error: 'not_pinned' });
   const none = makeApi(undefined);
   assert.equal(none.available(), false);
@@ -171,14 +179,20 @@ test('machine fit decides the badge and the warning, with the prototype values u
 test('file, repair and import calls use the matching commands', async () => {
   const { makeApi } = await import('../dist/modelapi.js');
   const calls = [];
-  const api = makeApi(async (command, args) => { calls.push([command, args]); return null; });
+  const api = makeApi(async (command, args) => {
+    calls.push([command, args]);
+    return null;
+  });
   await api.pickFile();
   await api.importFile('D:\\x.gguf');
   await api.acceptUnknown('abc');
   await api.check();
   await api.recordRepair();
   await api.repairDownload('balanced');
-  assert.deepEqual(calls.map((c) => c[0]), ['model_pick_file', 'model_import', 'model_accept_unknown', 'model_check', 'model_record_repair', 'model_repair_download']);
+  assert.deepEqual(
+    calls.map((c) => c[0]),
+    ['model_pick_file', 'model_import', 'model_accept_unknown', 'model_check', 'model_record_repair', 'model_repair_download'],
+  );
   assert.deepEqual(calls[5][1], { id: 'balanced', confirmed: true });
 });
 
@@ -195,9 +209,18 @@ test('folderInfo uses the frozen deck wording for the three blocking errors and 
 test('the folder api passes the chosen path to the core and reports a missing app as unavailable', async () => {
   const { makeApi } = await import('../dist/modelapi.js');
   const calls = [];
-  const api = makeApi(async (command, args) => { calls.push([command, args]); return 'ok'; });
-  await api.checkFolder('D:\\A'); await api.useFolder('D:\\A'); await api.defaultFolder(); await api.pickFolder();
-  assert.deepEqual(calls.map((c) => c[0]), ['folder_check', 'folder_use', 'folder_default', 'folder_pick']);
+  const api = makeApi(async (command, args) => {
+    calls.push([command, args]);
+    return 'ok';
+  });
+  await api.checkFolder('D:\\A');
+  await api.useFolder('D:\\A');
+  await api.defaultFolder();
+  await api.pickFolder();
+  assert.deepEqual(
+    calls.map((c) => c[0]),
+    ['folder_check', 'folder_use', 'folder_default', 'folder_pick'],
+  );
   assert.deepEqual(calls[1][1], { path: 'D:\\A' });
   assert.deepEqual(await makeApi(undefined).checkFolder('D:\\A'), { ok: false, error: 'unavailable' });
 });
@@ -216,21 +239,40 @@ test('history labels follow the save time', async () => {
 test('write-through sync saves new and changed records, deletes removed ones, and reports failures once', async () => {
   const { makeSync, onStorageError } = await import('../dist/storageapi.js');
   const calls = [];
-  const sync = makeSync({ save: async (r) => { calls.push(['save', r.id]); return r.id === 9 ? { ok: false, error: 'disk_full' } : { ok: true, value: null }; }, remove: async (id) => { calls.push(['remove', id]); return { ok: true, value: null }; } });
+  const sync = makeSync({
+    save: async (r) => {
+      calls.push(['save', r.id]);
+      return r.id === 9 ? { ok: false, error: 'disk_full' } : { ok: true, value: null };
+    },
+    remove: async (id) => {
+      calls.push(['remove', id]);
+      return { ok: true, value: null };
+    },
+  });
   const errors = [];
   onStorageError((code) => errors.push(code));
-  const list = [{ id: 1, t: 'a' }, { id: 2, t: 'b' }];
+  const list = [
+    { id: 1, t: 'a' },
+    { id: 2, t: 'b' },
+  ];
   sync.baseline(list);
   await sync.flush(list);
   assert.deepEqual(calls, [], 'loaded records are not written back');
-  list[0].t = 'changed'; list.push({ id: 3, t: 'new' }); list.splice(1, 1);
+  list[0].t = 'changed';
+  list.push({ id: 3, t: 'new' });
+  list.splice(1, 1);
   await sync.flush(list);
-  assert.deepEqual(calls, [['save', 1], ['save', 3], ['remove', 2]]);
+  assert.deepEqual(calls, [
+    ['save', 1],
+    ['save', 3],
+    ['remove', 2],
+  ]);
   calls.length = 0;
   await sync.flush(list);
   assert.deepEqual(calls, [], 'an unchanged list writes nothing');
   list.push({ id: 9, t: 'x' });
-  await sync.flush(list); await sync.flush(list);
+  await sync.flush(list);
+  await sync.flush(list);
   assert.deepEqual(errors, ['disk_full'], 'one error card, not one per retry');
 });
 
@@ -239,18 +281,37 @@ test('without the desktop app the storage api reports unavailable and the screen
   assert.equal(storage.available, false);
   assert.deepEqual(await makeStorageApi(undefined).taskList(), { ok: false, error: 'unavailable' });
   const calls = [];
-  const api = makeStorageApi(async (c, a) => { calls.push([c, a]); return null; });
-  await api.artifactDelete(4); await api.storageRepair?.(); await api.repair(); await api.settingSet('theme', 'dark');
-  assert.deepEqual(calls, [['artifact_delete', { id: 4, confirmed: true }], ['storage_repair', { confirmed: true }], ['setting_set', { key: 'theme', value: 'dark' }]]);
+  const api = makeStorageApi(async (c, a) => {
+    calls.push([c, a]);
+    return null;
+  });
+  await api.artifactDelete(4);
+  await api.storageRepair?.();
+  await api.repair();
+  await api.settingSet('theme', 'dark');
+  assert.deepEqual(calls, [
+    ['artifact_delete', { id: 4, confirmed: true }],
+    ['storage_repair', { confirmed: true }],
+    ['setting_set', { key: 'theme', value: 'dark' }],
+  ]);
 });
 
 test('chat api sends the mode and turns, polls by id, and reports a missing app as unavailable', async () => {
   const { makeChatApi } = await import('../dist/chatapi.js');
   const calls = [];
-  const api = makeChatApi(async (command, args) => { calls.push([command, args]); return 7; });
+  const api = makeChatApi(async (command, args) => {
+    calls.push([command, args]);
+    return 7;
+  });
   await api.send('plan', [{ role: 'user', text: 'hi' }]);
-  await api.poll(7); await api.stop(7); await api.health(); await api.restart();
-  assert.deepEqual(calls.map((c) => c[0]), ['chat_send', 'chat_poll', 'chat_stop', 'chat_health', 'chat_restart']);
+  await api.poll(7);
+  await api.stop(7);
+  await api.health();
+  await api.restart();
+  assert.deepEqual(
+    calls.map((c) => c[0]),
+    ['chat_send', 'chat_poll', 'chat_stop', 'chat_health', 'chat_restart'],
+  );
   assert.deepEqual(calls[0][1], { request: { mode: 'plan', turns: [{ role: 'user', text: 'hi' }] } });
   assert.deepEqual(calls[1][1], { id: 7 });
   const none = makeChatApi(undefined);
@@ -270,5 +331,8 @@ test('the model sees user text and real answers only, with a stopped answer as t
     { role: 'qaebo', text: '' },
     { role: 'qaebo', text: 'partial ans' },
   ]);
-  assert.deepEqual(turns.map((t) => `${t.role}:${t.text}`), ['user:one', 'assistant:answer one', 'user:two', 'assistant:partial ans']);
+  assert.deepEqual(
+    turns.map((t) => `${t.role}:${t.text}`),
+    ['user:one', 'assistant:answer one', 'user:two', 'assistant:partial ans'],
+  );
 });
