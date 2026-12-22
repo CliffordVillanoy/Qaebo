@@ -231,7 +231,7 @@ impl Store {
                 "{dir}/{}-{}.{}",
                 a.id,
                 files::slug(&a.title),
-                files::extension_for(&a.cat)
+                files::extension_of(&a.cat, &a.body)
             ),
         };
         let path = files::confine(&self.artifacts_dir(), &rel)?;

@@ -9,6 +9,8 @@ export interface Poll {
   error: string | null;
   /** Artifacts category of a structured result; the core sends it on every poll of such a reply. */
   kind?: string | null;
+  /** A test-data note, or the refusal wording with the "refused" error. */
+  note?: string | null;
 }
 
 export interface IpcOptions {
@@ -18,6 +20,8 @@ export interface IpcOptions {
   polls?: Poll[];
   /** Like `polls`, one script per reply: the first reply uses the first, the second the second, and so on (the last repeats). */
   scripts?: Poll[][];
+  /** `chat_send` fails with this error, like a refused request. */
+  sendError?: string;
   /** What the Browse button returns. */
   pickedFolder?: string;
   /** The model is installed and the setup screens are skipped (default). Set `setup: true` to see the first run. */
@@ -96,6 +100,7 @@ export async function mockIpc(page: Page, options: IpcOptions = {}): Promise<voi
       setting_set: () => null,
       chat_health: () => 'ok',
       chat_send: () => {
+        if (opt.sendError) throw opt.sendError;
         pollIndex = 0;
         sends++;
         stopped = false;

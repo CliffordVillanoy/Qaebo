@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::{FlowKind, FlowState};
 use crate::chat::artifacts::{Invalid, Structured, one_line};
-use crate::chat::engine::Finish;
+use crate::chat::engine::{Checked, Finish};
 use crate::chat::{Role, Turn};
 
 pub const URGENT_CATEGORY: &str = "Urgent test items";
@@ -69,11 +69,11 @@ pub fn prepare(flow: &FlowState) -> (Structured, Vec<Turn>, Finish) {
     let state = flow.clone();
     let finish = match flow.kind {
         FlowKind::Urgent => Finish {
-            check: Box::new(move |raw| urgent_card(&state, raw)),
+            check: Box::new(move |raw| Ok(urgent_card(&state, raw).map(Checked::from)?)),
             accept_cut: false,
         },
         FlowKind::Bug => Finish {
-            check: Box::new(move |raw| Ok(bug_ticket(&state, raw))),
+            check: Box::new(move |raw| Ok(bug_ticket(&state, raw).into())),
             accept_cut: true,
         },
     };
