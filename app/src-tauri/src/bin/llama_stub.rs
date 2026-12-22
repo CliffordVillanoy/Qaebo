@@ -12,6 +12,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 const REPLY: &[&str] = &["one", " two", " three", " four", " five", " six"];
@@ -202,11 +203,54 @@ const BUG_SUMMARY: &str =
     r#"{"summary":"Checkout – Pay button does nothing – on the second click"}"#;
 const STRATEGY: &str = r#"{"levels":["Unit","Integration","System"],"types":["Functional","Security"],"priorities":["Sign in first"],"entry_exit":["Build is deployed"],"tooling":["Playwright"],"risks":["Test data"]}"#;
 
+const TEST_DATA: &str =
+    r#"{"rows":3,"fields":[{"name":"name","type":"full_name"},{"name":"email","type":"email"}]}"#;
+
+/// A test-data specification: the usual switches, HOSTILE (the model supplies identity and card values),
+/// UNSAFE (fails the output scan every time) and UNSAFEONCE (fails it on the first call only).
+fn test_data(text: &str) -> String {
+    static ASKED: AtomicBool = AtomicBool::new(false);
+    let unsafe_spec = r#"{"rows":3,"fields":[{"name":"reference","type":"enum","values":["sk_live_abcdefghijklmnop"]}]}"#;
+    let first = !ASKED.load(Ordering::Relaxed);
+    if text.contains("UNSAFEONCE") {
+        ASKED.store(true, Ordering::Relaxed);
+        return if first { unsafe_spec } else { TEST_DATA }.into();
+    }
+    if text.contains("UNSAFE") {
+        return unsafe_spec.into();
+    }
+    if text.contains("HOSTILE") {
+        return r#"{"rows":2,"fields":[{"name":"name","type":"enum","values":["Jane Roe"]},{"name":"email","type":"enum","values":["jane"]},{"name":"card number","type":"enum","values":["4111111111111111"]}]}"#.into();
+    }
+    let mut json = TEST_DATA.to_string();
+    if text.contains("BADSCHEMA") {
+        json = json.replacen(r#""rows":3,"#, "", 1);
+    }
+    if text.contains("OVERSIZE") {
+        json = json.replacen(
+            r#""name":"name""#,
+            &format!(r#""name":"{}""#, "x".repeat(30_000)),
+            1,
+        );
+    }
+    if text.contains("TRUNCATED") {
+        json.truncate(json.len() / 2);
+    }
+    json
+}
+
 /// Canned structured output for the schema named in the system prompt, shaped by switches in the user text:
 /// BADSCHEMA (field missing), WRONGTYPE, BADENUM, OVERSIZE, PROSE (no JSON), TRUNCATED (cut at the cap), HOSTILE.
 fn structured(system: &str, text: &str) -> Option<String> {
     let lower = system.to_lowercase();
     let is_cases = lower.contains("write the test cases");
+    if lower.contains("write the test data specification") {
+        return Some(if text.contains("PROSE") {
+            "Here is your data.".into()
+        } else {
+            test_data(text)
+        });
+    }
     let mut json = if is_cases {
         format!("{{\"cases\":[{CASE}]}}")
     } else if lower.contains("write the test plans") {

@@ -102,7 +102,7 @@ fn changing_the_category_moves_the_file() {
         .artifact_save(&artifact(1, "Data", "Test data", "x"))
         .unwrap();
     assert!(!root.join("artifacts/Test cases/1-data.md").exists());
-    assert!(root.join("artifacts/Test data/1-data.json").exists());
+    assert!(root.join("artifacts/Test data/1-data.csv").exists());
 }
 
 #[test]

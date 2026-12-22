@@ -13,18 +13,24 @@ use super::context::{INPUT_BUDGET_TOKENS, STRUCTURED_INPUT_BUDGET_TOKENS, estima
 use super::modes::{prompt_for, request_body};
 use super::stream::{self, Finish as End};
 use super::{Mode, Role, Style, Turn};
+use crate::policy::{self, Reason};
 use crate::sidecar::Endpoint;
+use crate::testdata::request as testdata;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum SendError {
     /// A reply is already being written.
     Busy,
+    /// Blocked by the input rules before any model call; carries the refusal wording.
+    Refused(&'static str),
 }
 
 #[derive(Default)]
 struct Shared {
     text: String,
     cursor: usize,
+    /// Shown with a result (its notes) or with a refusal (its wording). Never part of Copy or Save.
+    note: Option<String>,
     outcome: Option<Outcome>,
 }
 
@@ -46,12 +52,38 @@ struct Run {
     category: Option<&'static str>,
 }
 
+/// A checked result.
+pub struct Checked {
+    pub text: String,
+    pub note: Option<String>,
+}
+
+impl From<String> for Checked {
+    fn from(text: String) -> Self {
+        Checked { text, note: None }
+    }
+}
+
+#[derive(Debug)]
+pub enum Rejected {
+    /// Not the asked-for shape: the "format" error.
+    Invalid,
+    /// Failed the safety scan: the model is asked once more, then the request is refused.
+    Unsafe,
+}
+
+impl From<Invalid> for Rejected {
+    fn from(_: Invalid) -> Self {
+        Rejected::Invalid
+    }
+}
+
 /// Turns the model's raw text into the text the UI gets, or rejects it.
-pub type Check = Box<dyn FnOnce(&str) -> Result<String, Invalid> + Send>;
+pub type Check = Box<dyn FnMut(&str) -> Result<Checked, Rejected> + Send>;
 
 /// How a structured reply is checked and turned into the text the UI gets (SPEC-009, SPEC-010).
 pub struct Finish {
-    /// Gets the model's raw text. An error is the "format" error: nothing is shown or saved.
+    /// Gets the model's raw text. A rejected reply shows and saves nothing.
     pub check: Check,
     /// True when a reply cut at the length cap is still handed to `check` (a guided flow that has a fallback).
     pub accept_cut: bool,
@@ -70,6 +102,8 @@ pub struct Poll {
     pub error: Option<&'static str>,
     /// Artifacts category of a structured result (Save files it there), else none.
     pub kind: Option<&'static str>,
+    /// The result's note, or the refusal wording with the "refused" error.
+    pub note: Option<String>,
 }
 
 #[derive(Default)]
@@ -87,13 +121,40 @@ impl ChatEngine {
         turns: Vec<Turn>,
     ) -> Result<u64, SendError> {
         // Only a fresh user request can start an artifact: a trailing assistant turn is a Resume of a plain reply.
-        let kind = turns
-            .last()
-            .filter(|turn| turn.role == Role::User)
-            .and_then(|turn| artifacts::classify(mode, &turn.text));
+        let request = turns.last().filter(|turn| turn.role == Role::User);
+        // Test data comes first: the other classifier skips anything that mentions email.
+        if let Some(request) = request.filter(|turn| testdata::is_request(mode, &turn.text)) {
+            let text = request.text.clone();
+            let restricted = testdata::screen(&text).map_err(|reason| {
+                policy::record(reason);
+                SendError::Refused(policy::refusal(reason))
+            })?;
+            if restricted {
+                policy::record(Reason::NegativeTesting);
+            }
+            let finish = Finish {
+                check: Box::new(move |raw| {
+                    let seed = getrandom::u64().unwrap_or(0);
+                    testdata::check(raw, &text, restricted, seed)
+                }),
+                accept_cut: false,
+            };
+            let structured = testdata::structured();
+            return self.start(
+                endpoint,
+                mode,
+                style,
+                turns,
+                Some(&structured),
+                Some(finish),
+            );
+        }
+        let kind = request.and_then(|turn| artifacts::classify(mode, &turn.text));
         let structured = kind.map(artifacts::Kind::structured);
         let finish = kind.map(|kind| Finish {
-            check: Box::new(move |raw| artifacts::validate_and_render(kind, raw)),
+            check: Box::new(move |raw| {
+                Ok(artifacts::validate_and_render(kind, raw).map(Checked::from)?)
+            }),
             accept_cut: false,
         });
         self.start(endpoint, mode, style, turns, structured.as_ref(), finish)
@@ -171,6 +232,7 @@ impl ChatEngine {
             end,
             error,
             kind: run.category,
+            note: shared.note.clone(),
         })
     }
 
@@ -199,37 +261,46 @@ fn work(
 ) {
     // A structured reply is kept apart until it is checked: the UI never sees raw or partial JSON.
     let structured = finish.is_some();
-    let mut raw = String::new();
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        stream::run(endpoint, body, cancel, &mut |piece| {
-            if structured {
-                raw.push_str(piece);
-            } else {
-                shared.lock().expect("shared lock").text.push_str(piece);
+    let mut finish = finish;
+    let mut retried = false;
+    let outcome = loop {
+        let mut raw = String::new();
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            stream::run(endpoint, body, cancel, &mut |piece| {
+                if structured {
+                    raw.push_str(piece);
+                } else {
+                    shared.lock().expect("shared lock").text.push_str(piece);
+                }
+            })
+        }));
+        let checked = match (result, finish.as_mut()) {
+            (Ok(Ok(End::Stop)), Some(finish)) => (finish.check)(&raw),
+            // Cut off at the length cap, so the JSON is incomplete: not a result, unless the flow has a fallback.
+            (Ok(Ok(End::Length)), Some(finish)) if finish.accept_cut => (finish.check)(&raw),
+            (Ok(Ok(End::Length)), Some(_)) => Err(Rejected::Invalid),
+            (Ok(Ok(End::Stop)), None) => break Outcome::Done,
+            (Ok(Ok(End::Length)), None) => break Outcome::Capped,
+            (Ok(Ok(End::Cancelled)), _) => break Outcome::Stopped,
+            (Ok(Err(error)), _) => break Outcome::Failed(error.code()),
+            (Err(_), _) => break Outcome::Failed("brain"),
+        };
+        match checked {
+            Ok(checked) => {
+                let mut shared = shared.lock().expect("shared lock");
+                shared.text = checked.text;
+                shared.note = checked.note;
+                break Outcome::Done;
             }
-        })
-    }));
-    let accept_cut = finish.as_ref().is_some_and(|finish| finish.accept_cut);
-    let check = |raw: &str| match finish {
-        Some(finish) => match (finish.check)(raw) {
-            Ok(text) => {
-                shared.lock().expect("shared lock").text = text;
-                Outcome::Done
+            Err(Rejected::Invalid) => break Outcome::Failed("format"),
+            Err(Rejected::Unsafe) if !retried => retried = true,
+            Err(Rejected::Unsafe) => {
+                policy::record(Reason::UnsafeOutput);
+                shared.lock().expect("shared lock").note =
+                    Some(policy::refusal(Reason::UnsafeOutput).to_string());
+                break Outcome::Failed("refused");
             }
-            Err(_) => Outcome::Failed("format"),
-        },
-        None => Outcome::Failed("format"),
-    };
-    let outcome = match (result, structured) {
-        (Ok(Ok(End::Stop)), true) => check(&raw),
-        // Cut off at the length cap, so the JSON is incomplete: not a result, unless the flow has a fallback.
-        (Ok(Ok(End::Length)), true) if accept_cut => check(&raw),
-        (Ok(Ok(End::Length)), true) => Outcome::Failed("format"),
-        (Ok(Ok(End::Stop)), false) => Outcome::Done,
-        (Ok(Ok(End::Length)), false) => Outcome::Capped,
-        (Ok(Ok(End::Cancelled)), _) => Outcome::Stopped,
-        (Ok(Err(error)), _) => Outcome::Failed(error.code()),
-        (Err(_), _) => Outcome::Failed("brain"),
+        }
     };
     let mut shared = shared.lock().expect("shared lock");
     // Codes and counts only: never the text.

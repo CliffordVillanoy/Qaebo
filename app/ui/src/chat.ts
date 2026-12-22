@@ -32,6 +32,10 @@ interface Msg {
   structured?: boolean;
   /** Set when the engine is writing a structured artifact: the result arrives whole, not word by word. */
   kind?: string;
+  /** Shown under a test-data result; never part of Copy or Save. */
+  note?: string;
+  /** A request the core refused: kept on screen, not sent to the model again. */
+  refused?: boolean;
   full?: string;
   resumable?: boolean;
   question?: boolean;
@@ -493,7 +497,8 @@ export class Chat {
       ? h('div', { class: 'msg-btns' }, ...m.acts.map((a) => h('button', { class: 'btn small ' + (a.ghost ? 'ghost' : 'secondary'), type: 'button', onclick: a.fn }, a.label)))
       : null;
     if (streaming) body.dataset.streaming = 'true';
-    const row = h('div', { class: 'row qaebo' }, h('div', { class: 'qcol' }, body, acts));
+    const note = m.note ? h('p', { class: 'tk-basis' }, m.note) : null;
+    const row = h('div', { class: 'row qaebo' }, h('div', { class: 'qcol' }, body, note, acts));
     const done = !streaming && m.text.length > 0 && !m.bare;
     return h('div', { class: 'msg' }, row, done ? icons(!!m.structured && !m.resumable) : null);
   }
@@ -1881,7 +1886,9 @@ export class Chat {
       return;
     } // stopped before the reply started
     if (!sent.ok) {
-      this.failLive('brain');
+      const refusal = /refused:(.*)/.exec(sent.error);
+      if (refusal) this.refuse(refusal[1]);
+      else this.failLive('brain');
       return;
     }
     this.live = { id: sent.value, end: null };
@@ -1899,20 +1906,34 @@ export class Chat {
         this.failLive('brain');
         return;
       }
-      const { delta, trimmed, end, error, kind } = polled.value;
+      const { delta, trimmed, end, error, kind, note } = polled.value;
       if (kind) msg.kind = kind;
       if (trimmed) this.nudge('long', true); // always told, every time (FR-33)
       if (delta) msg.full = (msg.full ?? '') + delta;
+      if (error === 'refused') {
+        this.refuse(note ?? '');
+        return;
+      }
       if (error) {
         this.failLive(error);
         return;
       }
+      if (note) msg.note = note;
       if (end) {
         this.live.end = end;
         return;
       }
       await new Promise((resolve) => window.setTimeout(resolve, 50));
     }
+  }
+
+  /** The core refused the request (SPEC-011): nothing of the answer is kept, and the refusal card says why. */
+  private refuse(reason: string): void {
+    if (this.msgs[this.msgs.length - 1]?.role === 'qaebo') this.msgs.pop();
+    const request = this.msgs[this.msgs.length - 1];
+    if (request?.role === 'user') request.refused = true;
+    this.finish(true);
+    this.showError('refuse', reason);
   }
 
   /** A failed reply keeps what was shown (Resume) and shows the frozen error entry. */
@@ -2129,9 +2150,10 @@ export class Chat {
   }
 
   /** Show a catalog error. Dialog kind opens the repair box, Toast kind uses the toast. */
-  showError(id: string): void {
-    const e = ERRORS.find((x) => x.id === id);
-    if (!e) return;
+  showError(id: string, reason?: string): void {
+    const entry = ERRORS.find((x) => x.id === id);
+    if (!entry) return;
+    const e = reason ? { ...entry, text: reason } : entry;
     if (e.kind !== 'Dialog' && !this.hooks.isOpen()) this.hooks.errorWhileClosed?.(e.title, BLOCKING.has(e.id));
     if (this.view !== 'chat') this.setView('chat');
     const later = () => this.showToast(copy.settings.later, undefined, undefined, true);
@@ -2196,6 +2218,7 @@ export class Chat {
           if (b === 'Stop') this.stopGenerating();
           else if (b === 'Restart' && chatApi.available) this.maint('restart');
           else if (b === 'Try again' && e.id === 'format') this.tryAgain(paused);
+          else if (reason && e.id === 'refuse') this.useStarter('Generate test data');
           else later();
           drop();
         },

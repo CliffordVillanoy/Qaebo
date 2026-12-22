@@ -7,10 +7,12 @@ pub mod machine;
 pub mod manager;
 pub mod model_commands;
 pub mod models;
+pub mod policy;
 pub mod sidecar;
 pub mod sidecar_path;
 pub mod spike;
 pub mod storage;
+pub mod testdata;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};

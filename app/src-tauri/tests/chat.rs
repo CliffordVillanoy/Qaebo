@@ -63,6 +63,7 @@ struct Reply {
     end: Option<&'static str>,
     error: Option<&'static str>,
     kind: Option<&'static str>,
+    note: Option<String>,
     trimmed_polls: usize,
 }
 
@@ -72,6 +73,7 @@ fn collect(engine: &ChatEngine, id: u64) -> Reply {
         end: None,
         error: None,
         kind: None,
+        note: None,
         trimmed_polls: 0,
     };
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -82,12 +84,14 @@ fn collect(engine: &ChatEngine, id: u64) -> Reply {
             end,
             error,
             kind,
+            note,
         } = engine.poll(id).expect("current run");
         reply.text.push_str(&delta);
         reply.trimmed_polls += usize::from(trimmed);
         reply.end = end;
         reply.error = error;
         reply.kind = kind;
+        reply.note = note;
         if end.is_some() || error.is_some() {
             return reply;
         }
@@ -601,4 +605,103 @@ fn stop_discards_a_flow_reply() {
     engine.stop(id);
     let reply = collect(&engine, id);
     assert_eq!((reply.end, reply.text.as_str()), (Some("stopped"), ""));
+}
+
+// SPEC-011: test data
+
+#[test]
+fn a_test_data_request_gives_synthetic_rows_and_a_note() {
+    let manager = manager("testdata");
+    let engine = ChatEngine::default();
+    let reply = ask(
+        &manager,
+        &engine,
+        Mode::Test,
+        vec![user("Generate test data for 5 users with name and email")],
+    );
+    assert_eq!((reply.error, reply.kind), (None, Some("Test data")));
+    let rows: serde_json::Value = serde_json::from_str(&reply.text).expect("json");
+    assert_eq!(rows.as_array().unwrap().len(), 5);
+    assert!(rows[0]["email"].as_str().unwrap().contains("@example."));
+    assert_eq!(
+        reply.note.as_deref(),
+        Some("Synthetic data. Not real people or accounts. Assumed JSON.")
+    );
+
+    let csv = ask(
+        &manager,
+        &engine,
+        Mode::Test,
+        vec![user("2 rows of test data as CSV, HOSTILE")],
+    );
+    assert!(
+        csv.text.starts_with("name,email,card number\r\n"),
+        "{}",
+        csv.text
+    );
+    assert!(!csv.text.contains("4111"));
+}
+
+#[test]
+fn a_blocked_request_never_reaches_the_model() {
+    let manager = manager("testdata-refused");
+    let engine = ChatEngine::default();
+    let turns = vec![user("Generate test data with real API keys")];
+    let sent = engine.send(
+        manager.endpoint().unwrap(),
+        Mode::Test,
+        Style::Default,
+        turns,
+    );
+    assert_eq!(
+        sent,
+        Err(SendError::Refused(
+            "I can't create real credentials, keys or account numbers. I can use clear placeholders instead."
+        ))
+    );
+    assert!(engine.poll(1).is_none());
+}
+
+#[test]
+fn bad_test_data_specifications_show_the_format_error() {
+    let manager = manager("testdata-bad");
+    let engine = ChatEngine::default();
+    for switch in ["PROSE", "BADSCHEMA", "TRUNCATED", "OVERSIZE"] {
+        let reply = ask(
+            &manager,
+            &engine,
+            Mode::Test,
+            vec![user(&format!("test data {switch}"))],
+        );
+        assert_eq!(
+            (reply.error, reply.text.as_str()),
+            (Some("format"), ""),
+            "{switch}"
+        );
+    }
+}
+
+#[test]
+fn unsafe_output_is_asked_for_once_more_and_then_refused() {
+    let manager = manager("testdata-unsafe");
+    let engine = ChatEngine::default();
+    let once = ask(
+        &manager,
+        &engine,
+        Mode::Test,
+        vec![user("test data UNSAFEONCE")],
+    );
+    assert_eq!(once.error, None);
+    assert!(!once.text.is_empty() && !once.text.contains("sk_live"));
+    let twice = ask(
+        &manager,
+        &engine,
+        Mode::Test,
+        vec![user("test data UNSAFE")],
+    );
+    assert_eq!((twice.error, twice.text.as_str()), (Some("refused"), ""));
+    assert_eq!(
+        twice.note.as_deref(),
+        Some("I couldn't make this data safely. Try fewer or simpler fields.")
+    );
 }

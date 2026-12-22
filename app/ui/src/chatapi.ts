@@ -9,7 +9,7 @@ export interface Turn {
   text: string;
 }
 /** Id of a frozen error entry. */
-export type ChatErrorId = 'brain' | 'format' | 'ram' | 'busy';
+export type ChatErrorId = 'brain' | 'format' | 'ram' | 'busy' | 'refused';
 export interface Poll {
   delta: string;
   trimmed: boolean;
@@ -17,6 +17,8 @@ export interface Poll {
   error: ChatErrorId | null;
   /** Artifacts category when the reply is a validated structured result (SPEC-009); Save files it there. */
   kind: string | null;
+  /** The note under a test-data result, or the refusal wording with the 'refused' error (SPEC-011). */
+  note: string | null;
 }
 export type Health = 'ok' | 'recovering' | 'down';
 
@@ -53,14 +55,16 @@ interface Shown {
   summary?: unknown;
   bare?: boolean;
   analysis?: boolean;
+  refused?: boolean;
 }
 
 /** The messages the model should see: user text and real answers, not dividers, cards, questions or status lines. */
 export function turnsFrom(msgs: Shown[]): Turn[] {
   const turns: Turn[] = [];
   for (const m of msgs) {
-    if (m.role === 'user') turns.push({ role: 'user', text: m.text });
-    else if (m.role === 'qaebo' && m.text && !m.card && !m.ticket && !m.question && !m.summary && !m.bare && !m.analysis) turns.push({ role: 'assistant', text: m.text });
+    if (m.role === 'user') {
+      if (!m.refused) turns.push({ role: 'user', text: m.text }); // a refused request is never sent again
+    } else if (m.role === 'qaebo' && m.text && !m.card && !m.ticket && !m.question && !m.summary && !m.bare && !m.analysis) turns.push({ role: 'assistant', text: m.text });
   }
   return turns;
 }

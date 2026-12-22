@@ -5,10 +5,12 @@ use std::sync::Arc;
 use serde::Deserialize;
 use tauri::State;
 
-use super::engine::{ChatEngine, Poll};
+use super::engine::{ChatEngine, Poll, SendError};
 use super::supervisor::{Health, Shared};
-use super::{Mode, Style, Turn};
+use super::{Mode, Role, Style, Turn};
 use crate::manager::ModelManager;
+use crate::policy;
+use crate::testdata::request as testdata;
 
 #[derive(Deserialize)]
 pub struct SendRequest {
@@ -30,6 +32,15 @@ pub fn chat_send(
     if request.turns.is_empty() {
         return Err("empty".into());
     }
+    // A blocked test-data request is refused even while no model is ready.
+    if let Some(turn) = request.turns.last()
+        && turn.role == Role::User
+        && testdata::is_request(request.mode, &turn.text)
+        && let Err(reason) = testdata::screen(&turn.text)
+    {
+        policy::record(reason);
+        return Err(format!("refused:{}", policy::refusal(reason)));
+    }
     let endpoint = manager.endpoint().ok_or(if shared.starting() {
         "starting"
     } else {
@@ -37,7 +48,10 @@ pub fn chat_send(
     })?;
     engine
         .send(endpoint, request.mode, request.style, request.turns)
-        .map_err(|_| "busy".to_string())
+        .map_err(|error| match error {
+            SendError::Busy => "busy".to_string(),
+            SendError::Refused(text) => format!("refused:{text}"),
+        })
 }
 
 #[tauri::command]

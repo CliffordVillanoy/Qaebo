@@ -71,6 +71,14 @@ pub fn extension_for(category: &str) -> &'static str {
     }
 }
 
+/// Test data is JSON or CSV; its content says which.
+pub fn extension_of(category: &str, body: &str) -> &'static str {
+    match extension_for(category) {
+        "json" if !body.starts_with(['[', '{']) => "csv",
+        extension => extension,
+    }
+}
+
 /// Resolves a relative path inside `base`. Rejects absolute, drive, UNC, `..`, stream (`:`), reserved and empty parts.
 /// The result is checked lexically and, when it exists, through links as well.
 pub fn confine(base: &Path, relative: &str) -> Result<PathBuf> {
@@ -212,6 +220,9 @@ mod tests {
         assert_eq!(extension_for("Test cases"), "md");
         assert_eq!(extension_for("Test scripts"), "ts");
         assert_eq!(extension_for("Test data"), "json");
+        assert_eq!(extension_of("Test data", "[\n  {}\n]"), "json");
+        assert_eq!(extension_of("Test data", "name,email\r\n"), "csv");
+        assert_eq!(extension_of("Test cases", "name,email"), "md");
         assert_eq!(extension_for("Something else"), "txt");
     }
 
