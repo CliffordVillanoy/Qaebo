@@ -30,7 +30,7 @@ test('test data shows with its note; Save files the data only, under Test data',
 
 test('a refused request shows the refusal card, and the safe option only fills the chat box', async ({ page }) => {
   const reason = "I can't create real credentials, keys or account numbers. I can use clear placeholders instead.";
-  await mockIpc(page, { installed: true, sendError: `refused:${reason}`, polls: done(DATA) });
+  await mockIpc(page, { installed: true, sendError: `refused:Test data:${reason}`, polls: done(DATA) });
   await ask(page, 'test data with real API keys');
   await expect(page.getByRole('alert')).toContainText('Qaebo can not do that');
   await expect(page.getByRole('alert')).toContainText(reason);

@@ -32,6 +32,7 @@ interface Msg {
   structured?: boolean;
   /** Set when the engine is writing a structured artifact: the result arrives whole, not word by word. */
   kind?: string;
+  ext?: string;
   /** Shown under a test-data result; never part of Copy or Save. */
   note?: string;
   /** A request the core refused: kept on screen, not sent to the model again. */
@@ -46,6 +47,12 @@ interface Msg {
   savedId?: number;
   bare?: boolean;
 }
+/** The request for a script or a review, read from the instruction only (the text before a pasted script). */
+const SCRIPT_RE = /^(review\b.*\b(script|code)\b|.*\bplaywright\b.*\b(script|test)s?\b|.*\bscript\b.*\bplaywright\b)/i;
+const instructionOf = (text: string) => text.split(/[\n:]/)[0];
+/** The safe option of a refusal fills the chat box with the starter for what was asked. */
+const SAFE_STARTERS: Record<string, string> = { 'Test scripts': 'Write a Playwright script', 'Code reviews': 'Review my script' };
+
 interface Flow {
   kind: 'urgent' | 'bug';
   /** Set when the core runs the flow (desktop app): it owns the questions and answers. */
@@ -86,6 +93,7 @@ export class Chat {
   private msgs: Msg[] = [];
   private retryFlow = false; // the last live flow reply failed: Try again asks the core again
   private lastKind: 'urgent' | 'bug' = 'urgent';
+  private safeStarter = 'Generate test data';
   private flow: Flow | null = null; // urgent-change or bug-ticket questions in progress
   private micAllowed = false;
   private timers: number[] = [];
@@ -1432,6 +1440,11 @@ export class Chat {
       return;
     }
     this.retryFlow = false;
+    // A script request may mention bugs or urgency: it is still a script request.
+    if (SCRIPT_RE.test(instructionOf(text))) {
+      this.generate(text);
+      return;
+    }
     if (BUG_RE.test(text)) {
       this.startFlow('bug', text);
       return;
@@ -1886,8 +1899,8 @@ export class Chat {
       return;
     } // stopped before the reply started
     if (!sent.ok) {
-      const refusal = /refused:(.*)/.exec(sent.error);
-      if (refusal) this.refuse(refusal[1]);
+      const refusal = /refused:([^:]*):(.*)/.exec(sent.error);
+      if (refusal) this.refuse(refusal[2], refusal[1]);
       else this.failLive('brain');
       return;
     }
@@ -1906,12 +1919,13 @@ export class Chat {
         this.failLive('brain');
         return;
       }
-      const { delta, trimmed, end, error, kind, note } = polled.value;
+      const { delta, trimmed, end, error, kind, note, ext } = polled.value;
       if (kind) msg.kind = kind;
+      if (ext) msg.ext = ext;
       if (trimmed) this.nudge('long', true); // always told, every time (FR-33)
       if (delta) msg.full = (msg.full ?? '') + delta;
       if (error === 'refused') {
-        this.refuse(note ?? '');
+        this.refuse(note ?? '', msg.kind);
         return;
       }
       if (error) {
@@ -1928,7 +1942,8 @@ export class Chat {
   }
 
   /** The core refused the request (SPEC-011): nothing of the answer is kept, and the refusal card says why. */
-  private refuse(reason: string): void {
+  private refuse(reason: string, category = ''): void {
+    this.safeStarter = SAFE_STARTERS[category] ?? 'Generate test data';
     if (this.msgs[this.msgs.length - 1]?.role === 'qaebo') this.msgs.pop();
     const request = this.msgs[this.msgs.length - 1];
     if (request?.role === 'user') request.refused = true;
@@ -2069,13 +2084,15 @@ export class Chat {
       this.showToast('Already saved', copy.view, () => this.setView('art:' + m.savedId));
       return;
     }
-    const prompt = this.promptBefore(m),
+    // A review keeps the request line only: the pasted script stays out of the artifact.
+    const asked = this.promptBefore(m),
+      prompt = m.kind === 'Code reviews' ? instructionOf(asked) : asked,
       mode = this.modeLabel();
     this.openDialog(
       buildSaveDialog(
         { title: titleFrom(prompt || m.text), cat: m.kind ?? guessCategory(mode, prompt) },
         (title, cat) => {
-          const a = addArtifact({ title, cat, mode, prompt, body: m.text });
+          const a = addArtifact({ title, cat, mode, prompt, body: m.text, ext: m.ext });
           this.closeDialog();
           this.saved(m, a.id, cat);
         },
@@ -2218,7 +2235,7 @@ export class Chat {
           if (b === 'Stop') this.stopGenerating();
           else if (b === 'Restart' && chatApi.available) this.maint('restart');
           else if (b === 'Try again' && e.id === 'format') this.tryAgain(paused);
-          else if (reason && e.id === 'refuse') this.useStarter('Generate test data');
+          else if (reason && e.id === 'refuse') this.useStarter(this.safeStarter);
           else later();
           drop();
         },

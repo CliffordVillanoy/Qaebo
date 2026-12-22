@@ -116,7 +116,7 @@ pub fn check(raw: &str, request: &str, restricted: bool, seed: u64) -> Result<Ch
         return Err(Rejected::Invalid);
     }
     if scan(&output.text).is_err() {
-        return Err(Rejected::Unsafe);
+        return Err(Rejected::Unsafe(Reason::UnsafeOutput));
     }
 
     let mut note = vec!["Synthetic data. Not real people or accounts."];
@@ -134,6 +134,7 @@ pub fn check(raw: &str, request: &str, restricted: bool, seed: u64) -> Result<Ch
             .map(|(_, text)| *text),
     );
     Ok(Checked {
+        ext: None,
         text: output.text,
         note: Some(note.join(" ")),
     })

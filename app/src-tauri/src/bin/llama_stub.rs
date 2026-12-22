@@ -239,11 +239,47 @@ fn test_data(text: &str) -> String {
     json
 }
 
+const SCRIPT_TS: &str = "import { test, expect } from '@playwright/test';\ntest('sign in', async ({ page }) => {\n  await page.goto(process.env.BASE_URL);\n});\n";
+const SCRIPT_PY: &str = "from playwright.sync_api import sync_playwright\nimport os\n\nwith sync_playwright() as p:\n    p.chromium.launch().new_page().goto(os.environ['BASE_URL'])\n";
+
+/// A script or a review: PROSE, UNSAFE (fails the scan every time), UNSAFEONCE (first call only). A review
+/// that was shown the test password says LEAKED.
+fn script(system: &str, text: &str) -> String {
+    static ASKED: AtomicBool = AtomicBool::new(false);
+    if text.contains("PROSE") {
+        return "Here is your script.".into();
+    }
+    if system.contains("review the playwright script") {
+        let problem = if text.contains("hunter2") {
+            "LEAKED"
+        } else {
+            "Fixed wait"
+        };
+        return format!(
+            r#"{{"findings":[{{"area":"waits","problem":"{problem}","suggestion":"Wait for the element"}}]}}"#
+        );
+    }
+    let first_unsafe = text.contains("UNSAFEONCE") && !ASKED.swap(true, Ordering::Relaxed);
+    let code = if first_unsafe || (text.contains("UNSAFE") && !text.contains("UNSAFEONCE")) {
+        "import cp from 'child_process';"
+    } else if system.contains("in python") {
+        SCRIPT_PY
+    } else {
+        SCRIPT_TS
+    };
+    serde_json::json!({ "code": code }).to_string()
+}
+
 /// Canned structured output for the schema named in the system prompt, shaped by switches in the user text:
 /// BADSCHEMA (field missing), WRONGTYPE, BADENUM, OVERSIZE, PROSE (no JSON), TRUNCATED (cut at the cap), HOSTILE.
 fn structured(system: &str, text: &str) -> Option<String> {
     let lower = system.to_lowercase();
     let is_cases = lower.contains("write the test cases");
+    if lower.contains("write the playwright script")
+        || lower.contains("review the playwright script")
+    {
+        return Some(script(&lower, text));
+    }
     if lower.contains("write the test data specification") {
         return Some(if text.contains("PROSE") {
             "Here is your data.".into()

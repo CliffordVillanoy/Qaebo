@@ -80,7 +80,7 @@ fn has_national_id(text: &str) -> bool {
     })
 }
 
-fn has_secret(text: &str) -> bool {
+pub(crate) fn has_secret(text: &str) -> bool {
     let after = |prefix: &str, wanted: usize, ok: fn(char) -> bool| {
         text.match_indices(prefix).any(|(at, _)| {
             text[at + prefix.len()..]
