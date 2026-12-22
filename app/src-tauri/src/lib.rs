@@ -14,6 +14,7 @@ pub mod sidecar_path;
 pub mod spike;
 pub mod storage;
 pub mod testdata;
+pub mod tools;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -26,6 +27,7 @@ use model_commands::*;
 use sidecar::Sidecar;
 use storage::commands::*;
 use tauri::{LogicalSize, Manager, RunEvent};
+use tools::commands::*;
 
 #[derive(Default)]
 struct SidecarSlot(Mutex<Option<Sidecar>>);
@@ -186,7 +188,10 @@ pub fn run() {
             flow_answer,
             flow_back,
             flow_cancel,
-            flow_finish
+            flow_finish,
+            tool_open,
+            tool_website,
+            note_open
         ])
         .setup(|app| {
             open_remembered_storage(app.handle());

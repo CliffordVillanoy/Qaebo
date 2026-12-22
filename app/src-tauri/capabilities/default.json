@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Main window: sidecar, window-layout, cancel and model-manager commands only. Everything else is denied.",
+  "description": "Main window: sidecar, window-layout, cancel, model-manager, storage, chat, flow and tool commands only. Everything else is denied.",
   "windows": [
     "main"
   ],
@@ -58,6 +58,9 @@
     "allow-flow-cancel",
     "allow-flow-finish",
     "allow-chat-health",
-    "allow-chat-restart"
+    "allow-chat-restart",
+    "allow-tool-open",
+    "allow-tool-website",
+    "allow-note-open"
   ]
 }

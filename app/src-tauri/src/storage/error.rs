@@ -5,6 +5,8 @@ use std::io;
 #[derive(Debug)]
 pub enum Error {
     NotFound,
+    /// An existing file that cannot be read as text: it is never saved over.
+    Unreadable,
     /// A name or path that is invalid, escapes the storage folders or is reserved.
     BadName,
     DiskFull,
@@ -22,6 +24,7 @@ impl Error {
     pub fn code(&self) -> &'static str {
         match self {
             Error::NotFound => "not_found",
+            Error::Unreadable => "unreadable",
             Error::BadName => "bad_name",
             Error::DiskFull => "disk_full",
             Error::NeedsRepair => "needs_repair",

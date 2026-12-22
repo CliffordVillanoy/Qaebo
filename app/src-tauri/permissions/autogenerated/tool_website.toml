@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tool-website"
+description = "Enables the tool_website command without any pre-configured scope."
+commands.allow = ["tool_website"]
+
+[[permission]]
+identifier = "deny-tool-website"
+description = "Denies the tool_website command without any pre-configured scope."
+commands.deny = ["tool_website"]

@@ -67,12 +67,22 @@ impl Storage {
         }
     }
 
-    fn run<T>(&self, action: impl FnOnce(&Store) -> Result<T>) -> std::result::Result<T, String> {
+    pub(crate) fn run<T>(
+        &self,
+        action: impl FnOnce(&Store) -> Result<T>,
+    ) -> std::result::Result<T, String> {
         let store = self.store()?;
         action(&store).map_err(|error| {
             store.log.event(error.code(), &[]);
             error.code().to_string()
         })
+    }
+
+    /// A log line for work outside the store. Before a folder is confirmed there is no log to write to.
+    pub(crate) fn log(&self, code: &str, context: &[(&'static str, i64)]) {
+        if let Ok(store) = self.store() {
+            store.log.event(code, context);
+        }
     }
 
     fn repair(&self) -> std::result::Result<&'static str, String> {

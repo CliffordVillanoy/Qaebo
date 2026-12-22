@@ -44,6 +44,29 @@ export async function loadNotes(): Promise<void> {
   sync.baseline(list);
   seq = Math.max(0, ...list.map((x) => x.id));
 }
+/** An edit still waiting for its autosave. */
+let commitPending: (() => void) | null = null;
+
+/** Saves what is typed, including an edit still waiting for its autosave. */
+export function saveNotes(): Promise<void> {
+  commitPending?.();
+  return sync.flush(list);
+}
+
+const contents = (notes: Note[]) => JSON.stringify([...notes].sort((a, b) => a.id - b.id).map((n) => [n.id, n.title, n.body, n.at, !!n.gone]));
+
+/** Reads the notes again, for changes made in Notepad, unless something here is not saved. True when they changed. */
+export async function reloadNotes(): Promise<boolean> {
+  await sync.settled();
+  // Asked first: the core lets a repaired file be saved over once it was read, so it is read only when the result can be used.
+  if (commitPending || sync.dirty(list)) return false;
+  const res = await storage.noteList();
+  if (!res.ok || commitPending || sync.dirty(list) || contents(res.value) === contents(list)) return false;
+  list = res.value;
+  sync.baseline(list);
+  seq = Math.max(seq, ...list.map((x) => x.id));
+  return true;
+}
 const live = () => list.filter((x) => !x.gone).sort((a, b) => b.at - a.at);
 const slug = (t: string) =>
   (
@@ -99,7 +122,7 @@ export function closeNote(): void {
   ui.open = null;
 }
 
-export function buildNotesPane(host: UiHost & { copy(t: string): void; notepad(): void }, again: () => void): HTMLElement {
+export function buildNotesPane(host: UiHost & { copy(t: string): void; notepad(id: number): void }, again: () => void): HTMLElement {
   const wrap = h('div', { class: 'nt-pane' });
   const cur = ui.open !== null ? list.find((x) => x.id === ui.open && !x.gone) : undefined;
   if (!cur) {
@@ -168,22 +191,27 @@ export function buildNotesPane(host: UiHost & { copy(t: string): void; notepad()
   const status = h('span', { class: 'nt-status' }, 'Saved'),
     path = h('code', {}, notePath(cur));
   let t = 0;
+  const commit = () => {
+    window.clearTimeout(t);
+    commitPending = null;
+    cur.title = title.value.trim() || 'Untitled note';
+    cur.body = text.value;
+    cur.at = Date.now();
+    store();
+    path.textContent = notePath(cur);
+    status.textContent = 'Saved just now';
+  };
   const edit = () => {
     window.clearTimeout(t);
     status.textContent = 'Saving…';
-    t = window.setTimeout(() => {
-      cur.title = title.value.trim() || 'Untitled note';
-      cur.body = text.value;
-      cur.at = Date.now();
-      store();
-      path.textContent = notePath(cur);
-      status.textContent = 'Saved just now';
-    }, 400);
+    commitPending = commit;
+    t = window.setTimeout(commit, 400);
   };
   title.addEventListener('input', edit);
   text.addEventListener('input', edit);
   const back = () => {
     window.clearTimeout(t);
+    commitPending = null;
     cur.title = title.value.trim() || 'Untitled note';
     cur.body = text.value;
     store();
@@ -198,7 +226,7 @@ export function buildNotesPane(host: UiHost & { copy(t: string): void; notepad()
     h(
       'div',
       { class: 'tk-erow' },
-      h('button', { class: 'btn primary', type: 'button', onclick: () => host.notepad() }, icon('file-text'), 'Open in Notepad'),
+      h('button', { class: 'btn primary', type: 'button', onclick: () => host.notepad(cur.id) }, icon('file-text'), 'Open in Notepad'),
       h('button', { class: 'btn ghost', type: 'button', onclick: () => host.copy(text.value) }, icon('copy'), 'Copy'),
       h('span', { class: 'tk-sp' }),
       h(
