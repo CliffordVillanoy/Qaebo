@@ -52,6 +52,11 @@
     "allow-chat-send",
     "allow-chat-poll",
     "allow-chat-stop",
+    "allow-flow-start",
+    "allow-flow-answer",
+    "allow-flow-back",
+    "allow-flow-cancel",
+    "allow-flow-finish",
     "allow-chat-health",
     "allow-chat-restart"
   ]

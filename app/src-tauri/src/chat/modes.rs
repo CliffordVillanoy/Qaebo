@@ -1,7 +1,7 @@
 //! Per-mode system prompts and the request body. User text is data: it is wrapped in delimiters the user
 //! cannot close, and the fixed system prompt says so (PRD 12).
 
-use super::artifacts::Kind;
+use super::artifacts::Structured;
 use super::{
     Mode, Role, Style, Turn,
     context::{N_PREDICT, STRUCTURED_N_PREDICT},
@@ -22,10 +22,10 @@ pub fn system_prompt(mode: Mode) -> String {
 
 /// The prompt for one request: the mode prompt, the schema in words for a structured artifact, and the wording style.
 /// The style line only changes wording; the schema is the same for every style (FR-99).
-pub fn prompt_for(mode: Mode, kind: Option<Kind>, style: Style) -> String {
+pub fn prompt_for(mode: Mode, structured: Option<&Structured>, style: Style) -> String {
     let mut prompt = system_prompt(mode);
-    if let Some(kind) = kind {
-        prompt = format!("{prompt} {}", kind.prompt());
+    if let Some(structured) = structured {
+        prompt = format!("{prompt} {}", structured.prompt);
     }
     let line = match style {
         Style::Default => "",
@@ -51,21 +51,26 @@ pub fn delimit(text: &str) -> String {
 }
 
 /// The JSON body for a streamed chat request.
-pub fn request_body(mode: Mode, turns: &[Turn], kind: Option<Kind>, style: Style) -> String {
+pub fn request_body(
+    mode: Mode,
+    turns: &[Turn],
+    structured: Option<&Structured>,
+    style: Style,
+) -> String {
     let mut messages =
-        vec![serde_json::json!({"role": "system", "content": prompt_for(mode, kind, style)})];
+        vec![serde_json::json!({"role": "system", "content": prompt_for(mode, structured, style)})];
     messages.extend(turns.iter().map(|turn| match turn.role {
         Role::User => serde_json::json!({"role": "user", "content": delimit(&turn.text)}),
         Role::Assistant => serde_json::json!({"role": "assistant", "content": turn.text}),
     }));
     let mut body =
         serde_json::json!({"messages": messages, "stream": true, "max_tokens": N_PREDICT});
-    if let Some(kind) = kind {
+    if let Some(structured) = structured {
         // Grammar-constrained output: the server can only produce JSON that fits the schema.
         body["max_tokens"] = STRUCTURED_N_PREDICT.into();
         body["response_format"] = serde_json::json!({
             "type": "json_schema",
-            "json_schema": {"name": kind.category(), "strict": true, "schema": kind.schema()},
+            "json_schema": {"name": structured.name, "strict": true, "schema": structured.schema},
         });
     }
     body.to_string()
@@ -74,6 +79,7 @@ pub fn request_body(mode: Mode, turns: &[Turn], kind: Option<Kind>, style: Style
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chat::artifacts::Kind;
 
     #[test]
     fn every_mode_has_a_short_prompt_and_no_tools() {
@@ -115,7 +121,7 @@ mod tests {
             serde_json::from_str(&request_body(
                 Mode::Test,
                 &turns,
-                Some(Kind::TestCases),
+                Some(&Kind::TestCases.structured()),
                 *style,
             ))
             .unwrap()
