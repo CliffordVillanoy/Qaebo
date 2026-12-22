@@ -9,8 +9,9 @@ pub mod files;
 pub mod log;
 pub mod migrations;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -79,6 +80,9 @@ pub struct Store {
     conn: Mutex<Connection>,
     pub log: Log,
     write: Writer,
+    /// Files that loaded as empty because they could not be read. The screen holds the empty text, so they are
+    /// not saved over until a later load has read them.
+    unread: Mutex<HashSet<PathBuf>>,
 }
 
 fn now_secs() -> u64 {
@@ -127,6 +131,7 @@ impl Store {
             conn: Mutex::new(conn),
             log: Log(root.join("logs").join("qaebo.log")),
             write: files::write_atomic,
+            unread: Mutex::default(),
         })
     }
 
@@ -165,14 +170,39 @@ impl Store {
     }
 
     fn read_body(&self, base: PathBuf, rel: &str, id: i64) -> String {
-        match files::confine(&base, rel)
-            .and_then(|path| fs::read_to_string(path).map_err(Error::from))
-        {
-            Ok(text) => text,
-            Err(_) => {
+        let Ok(path) = files::confine(&base, rel) else {
+            self.log.event("file_unreadable", &[("id", id)]);
+            return String::new();
+        };
+        match fs::read_to_string(&path) {
+            Ok(text) => {
+                self.unread().remove(&path);
+                text
+            }
+            Err(error) => {
                 self.log.event("file_unreadable", &[("id", id)]);
+                // A file that is gone holds nothing to protect.
+                if error.kind() != ErrorKind::NotFound {
+                    self.unread().insert(path);
+                }
                 String::new()
             }
+        }
+    }
+
+    fn unread(&self) -> MutexGuard<'_, HashSet<PathBuf>> {
+        self.unread
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Refuses a save that would replace (or move away from) a file whose text was never read.
+    fn keep_unreadable(&self, base: &Path, rel: &str) -> Result<()> {
+        let path = files::confine(base, rel)?;
+        match fs::read_to_string(&path) {
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+            Ok(_) if !self.unread().contains(&path) => Ok(()),
+            _ => Err(Error::Unreadable),
         }
     }
 
@@ -229,6 +259,9 @@ impl Store {
                 |row| row.get(0),
             )
             .optional()?;
+        if let Some(old) = &existing {
+            self.keep_unreadable(&self.artifacts_dir(), old)?;
+        }
         let rel = match &existing {
             Some(old) if old.starts_with(&format!("{dir}/")) => old.clone(),
             _ => format!(
@@ -301,6 +334,23 @@ impl Store {
             .collect())
     }
 
+    /// The file of one note, for Notepad. Only a file that exists inside the notes folder.
+    pub fn note_file(&self, id: i64) -> Result<PathBuf> {
+        let rel: String = self
+            .conn()
+            .query_row("SELECT rel_path FROM notes WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+            .optional()?
+            .ok_or(Error::NotFound)?;
+        let path = files::confine(&self.notes_dir(), &rel)?;
+        if path.is_file() {
+            Ok(path)
+        } else {
+            Err(Error::NotFound)
+        }
+    }
+
     pub fn note_save(&self, n: &Note) -> Result<()> {
         let conn = self.conn();
         let existing: Option<String> = conn
@@ -308,6 +358,9 @@ impl Store {
                 row.get(0)
             })
             .optional()?;
+        if let Some(old) = &existing {
+            self.keep_unreadable(&self.notes_dir(), old)?;
+        }
         let rel = existing.unwrap_or_else(|| format!("{}-{}.md", n.id, files::slug(&n.title)));
         let path = files::confine(&self.notes_dir(), &rel)?;
         (self.write)(&path, n.body.as_bytes())?;

@@ -611,3 +611,102 @@ fn a_test_script_is_saved_with_the_extension_of_its_language() {
     store.artifact_save(&c).unwrap();
     assert!(root.join("artifacts/Test plans/3-plan.md").exists());
 }
+
+#[test]
+fn a_notes_own_file_is_found_by_id_and_nothing_else() {
+    let root = dir("note-file");
+    let store = Store::open(&root).unwrap();
+    let note = Note {
+        id: 1,
+        title: "Login checks".into(),
+        body: "one".into(),
+        at: 1,
+        gone: false,
+    };
+    store.note_save(&note).unwrap();
+    let file = store.note_file(1).unwrap();
+    assert_eq!(file, root.join("notes").join("1-login-checks.md"));
+    assert!(matches!(store.note_file(2), Err(Error::NotFound)));
+
+    fs::remove_file(&file).unwrap();
+    assert!(matches!(store.note_file(1), Err(Error::NotFound)));
+
+    store
+        .conn()
+        .execute("UPDATE notes SET rel_path = '../qaebo.db' WHERE id = 1", [])
+        .unwrap();
+    assert!(matches!(store.note_file(1), Err(Error::BadName)));
+}
+
+/// What Notepad writes when the user picks UTF-16: not readable as text here.
+const NOT_UTF8: &[u8] = &[0xFF, 0xFE, b'h', 0, b'i', 0];
+
+#[test]
+fn a_note_file_that_cannot_be_read_is_never_saved_over() {
+    let root = dir("unreadable-note");
+    let store = Store::open(&root).unwrap();
+    let mut note = Note {
+        id: 1,
+        title: "Login checks".into(),
+        body: "one".into(),
+        at: 1,
+        gone: false,
+    };
+    store.note_save(&note).unwrap();
+    let file = store.note_file(1).unwrap();
+    fs::write(&file, NOT_UTF8).unwrap();
+
+    note.body = String::new();
+    assert!(matches!(store.note_save(&note), Err(Error::Unreadable)));
+    assert_eq!(fs::read(&file).unwrap(), NOT_UTF8);
+
+    // Loaded as empty: still refused after the file is repaired, until it has been loaded properly.
+    assert_eq!(store.note_list().unwrap()[0].body, "");
+    fs::write(&file, "repaired").unwrap();
+    assert!(matches!(store.note_save(&note), Err(Error::Unreadable)));
+    assert_eq!(fs::read_to_string(&file).unwrap(), "repaired");
+    assert_eq!(store.note_list().unwrap()[0].body, "repaired");
+    note.body = "repaired and edited".into();
+    store.note_save(&note).unwrap();
+}
+
+#[test]
+fn an_artifact_file_that_cannot_be_read_is_never_saved_over_or_moved() {
+    let root = dir("unreadable-artifact");
+    let store = Store::open(&root).unwrap();
+    let mut saved = artifact(1, "Plan", "Test plans", "one");
+    store.artifact_save(&saved).unwrap();
+    let folder = root.join("artifacts").join("Test plans");
+    let file = folder.join(&names(&folder)[0]);
+    fs::write(&file, NOT_UTF8).unwrap();
+
+    saved.body = String::new();
+    assert!(matches!(
+        store.artifact_save(&saved),
+        Err(Error::Unreadable)
+    ));
+    saved.cat = "Test cases".into(); // moving would delete the old file
+    assert!(matches!(
+        store.artifact_save(&saved),
+        Err(Error::Unreadable)
+    ));
+    assert_eq!(fs::read(&file).unwrap(), NOT_UTF8);
+}
+
+#[test]
+fn a_file_removed_outside_the_app_can_be_saved_again() {
+    let root = dir("removed-note");
+    let store = Store::open(&root).unwrap();
+    let note = Note {
+        id: 1,
+        title: "Gone".into(),
+        body: "one".into(),
+        at: 1,
+        gone: false,
+    };
+    store.note_save(&note).unwrap();
+    fs::remove_file(store.note_file(1).unwrap()).unwrap();
+    store.note_list().unwrap();
+    store.note_save(&note).unwrap();
+    assert!(store.note_file(1).is_ok());
+}

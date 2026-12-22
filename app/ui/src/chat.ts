@@ -8,7 +8,8 @@ import { QUESTIONS, URGENT_COPY, makeCard, buildCard, buildQuestion, type Card }
 import { addArtifact, guessCategory, titleFrom, isArtifactView, artInModal, artBack, buildArtifacts, buildCategories, buildSaveDialog, buildConfirm, type Host } from './artifacts.js';
 import { buildFocusPane, type Focus } from './focus.js';
 import { tasks, parseTask, buildTasksPane, editTask, dueText, todayIso } from './tasks.js';
-import { notes, buildNotesPane, openNote } from './notes.js';
+import { notes, buildNotesPane, openNote, saveNotes, reloadNotes } from './notes.js';
+import { toolApi, listedTool, TOOLS, type ToolId } from './toolapi.js';
 import { buildHelpPane } from './help.js';
 import { buildPrivacy } from './privacy.js';
 import { buildLicences } from './licences.js';
@@ -37,6 +38,8 @@ interface Msg {
   note?: string;
   /** A request the core refused: kept on screen, not sent to the model again. */
   refused?: boolean;
+  /** A request the app handled itself: never sent to the model. */
+  local?: boolean;
   full?: string;
   resumable?: boolean;
   question?: boolean;
@@ -127,6 +130,12 @@ export class Chat {
     // A save that fails shows the catalog card: "Could not save", or the repair box when the data is unreadable.
     if (chatApi.available) window.setInterval(() => void this.watchHealth(), 3000);
     onStorageError((code) => this.showError(code === 'needs_repair' ? 'repair' : 'save'));
+    window.addEventListener('focus', () => {
+      if (!storage.available) return;
+      void reloadNotes().then((changed) => {
+        if (changed && this.view === 'Notes') this.renderMenuWindow();
+      });
+    });
     const plus = h(
       'button',
       { class: 'icon-btn plus', type: 'button', title: 'Add', 'aria-label': 'Add', 'aria-haspopup': 'true', onclick: () => (this.addPop.hidden ? this.openAdd() : this.closeAdd()) },
@@ -787,7 +796,7 @@ export class Chat {
     } else if (v === 'Notes') {
       pane.append(
         title(M.notes),
-        buildNotesPane({ ...this.uiHost, copy: (t) => this.copyText(t), notepad: () => this.showToast(copy.settings.later, undefined, undefined, true) }, () => this.renderMenuWindow()),
+        buildNotesPane({ ...this.uiHost, copy: (t) => this.copyText(t), notepad: (id) => void this.openNoteFile(id) }, () => this.renderMenuWindow()),
       );
     } else if (v === 'Help') {
       pane.append(
@@ -1416,10 +1425,18 @@ export class Chat {
     this.input.value = '';
     this.autoGrow();
     this.tips.querySelectorAll('.tip').forEach((t) => t.remove());
+    // A listed tool is opened by the app: the model never sees the request, so it works with no model loaded.
+    // While a guided-flow question is open the text is its answer.
+    const answering = !!this.flow?.msg;
+    const tool = toolApi.available && !answering ? listedTool(text) : null;
+    if (tool) {
+      void this.openTool(tool, text);
+      return;
+    }
     if (!chatApi.available && text.length > 1500) this.nudge('long');
     else if (/cypress|selenium|puppeteer|testcafe/i.test(text)) this.nudge('framework');
     else if (this.mode === 'test' && /^(note|task|plan my|urgent)\b/i.test(text)) this.nudge('modes');
-    else this.toolNudge(text);
+    else if (!(toolApi.available && answering)) this.toolNudge(text);
     if (/^(please\s+)?(start|begin|turn on|switch on)\b.*\b(focus|work shift|shift)\b/i.test(text)) {
       this.askStartFocus();
       return;
@@ -1454,6 +1471,39 @@ export class Chat {
       return;
     }
     this.generate(text);
+  }
+
+  private async openTool(id: ToolId, text: string): Promise<void> {
+    this.msgs.forEach((m) => {
+      m.resumable = false;
+    });
+    this.markMode();
+    this.msgs.push({ role: 'user', text, local: true });
+    this.persistRecents();
+    this.renderThread();
+    const { name, website } = TOOLS[id];
+    const res = await toolApi.open(id);
+    if (!res.ok) this.toolLine(`Qaebo can't open ${name}.`);
+    else if (res.value === 'not_installed') this.toolLine(`Qaebo can't find ${name} on this computer.`, website ? () => void this.openWebsite(id) : undefined);
+  }
+
+  private async openWebsite(id: ToolId): Promise<void> {
+    const res = await toolApi.website(id);
+    if (!res.ok) this.toolLine(`Qaebo can't open ${TOOLS[id].name}.`);
+  }
+
+  private toolLine(text: string, website?: () => void): void {
+    this.nudge('tool', false, true, { text, button: website ? 'Open official website' : undefined }, website);
+  }
+
+  private async openNoteFile(id: number): Promise<void> {
+    if (!toolApi.available) {
+      this.showToast(copy.settings.later, undefined, undefined, true);
+      return;
+    }
+    await saveNotes();
+    const res = await toolApi.openNote(id);
+    if (!res.ok) this.showToast("Qaebo can't open this note.", undefined, undefined, true);
   }
 
   /** "Open X": VS Code is on the built-in list (shown as not installed, with the official website button). A tool that is not on the list gets the same line without a button. Postman and Notepad open, so no line. */
@@ -1537,7 +1587,7 @@ export class Chat {
             this.setView('Notes');
           },
         },
-        { label: 'Open in Notepad', ghost: true, fn: () => this.showToast(copy.settings.later, undefined, undefined, true) },
+        { label: 'Open in Notepad', ghost: true, fn: () => void this.openNoteFile(n.id) },
       ]);
     }
   }
@@ -2134,7 +2184,7 @@ export class Chat {
   }
 
   /** Show a catalog nudge. Once per session unless forced (dev panel). Level rules decide the rest. */
-  nudge(id: string, force = false, again = false, over?: Partial<Nudge>): void {
+  nudge(id: string, force = false, again = false, over?: Partial<Nudge>, action?: () => void): void {
     const base = NUDGES.find((x) => x.id === id);
     if (!base) return;
     const n: Nudge = over ? { ...base, ...over } : base;
@@ -2147,7 +2197,8 @@ export class Chat {
     if (this.view !== 'chat') this.setView('chat');
     this.tips.querySelectorAll('.tip').forEach((t) => t.remove());
     const go = () => {
-      if (id === 'modes') this.setView('Modes');
+      if (action) action();
+      else if (id === 'modes') this.setView('Modes');
       else if (id === 'tasks') this.setView('Tasks');
       else if (id === 'save') {
         const m = [...this.msgs].reverse().find((x) => x.role === 'qaebo' && x.text);

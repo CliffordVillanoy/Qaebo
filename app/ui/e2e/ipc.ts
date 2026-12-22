@@ -24,6 +24,10 @@ export interface IpcOptions {
   scripts?: Poll[][];
   /** `chat_send` fails with this error, like a refused request. */
   sendError?: string;
+  /** `tool_open` answer (default "opened"). */
+  toolResult?: 'opened' | 'not_installed';
+  /** `tool_open`, `tool_website` and `note_open` fail with this code. */
+  openError?: string;
   /** What the Browse button returns. */
   pickedFolder?: string;
   /** The model is installed and the setup screens are skipped (default). Set `setup: true` to see the first run. */
@@ -34,7 +38,7 @@ export interface IpcOptions {
 declare global {
   interface Window {
     /** `storage` is what `storage_status` says; anything but `ready` makes every save fail with that code. */
-    __ipc: { calls: { command: string; args: unknown }[]; storage: string };
+    __ipc: { calls: { command: string; args: unknown }[]; storage: string; notes: { id: number; body: string }[] };
   }
 }
 
@@ -42,7 +46,7 @@ export async function mockIpc(page: Page, options: IpcOptions = {}): Promise<voi
   await page.addInitScript((opt) => {
     if (!opt.setup) localStorage.setItem('qaebo-proto-onboarding', '{"done":true}');
     const calls: { command: string; args: unknown }[] = [];
-    const notes: unknown[] = [];
+    const notes: { id: number; body: string }[] = [];
     const tasks: unknown[] = [];
     const chats: unknown[] = [];
     let pollIndex = 0;
@@ -62,7 +66,7 @@ export async function mockIpc(page: Page, options: IpcOptions = {}): Promise<voi
       recommended: id === 'balanced',
       download_allowed: true,
     }));
-    const state = { calls, storage: 'ready' };
+    const state = { calls, storage: 'ready', notes };
     const saveOk = () => {
       if (state.storage !== 'ready') throw state.storage;
     };
@@ -90,8 +94,28 @@ export async function mockIpc(page: Page, options: IpcOptions = {}): Promise<voi
       folder_default: () => folder(null),
       folder_use: (args) => String(args.path),
       storage_status: () => state.storage,
-      note_list: () => notes,
-      note_save: (args) => (saveOk(), notes.push(args.note), null),
+      note_list: () => notes.map((n) => ({ ...n })),
+      note_save: (args) => {
+        saveOk();
+        // A copy, as real IPC serialises: the app must not share the object.
+        const note = { ...(args.note as { id: number; body: string }) };
+        const at = notes.findIndex((n) => n.id === note.id);
+        if (at < 0) notes.push(note);
+        else notes[at] = note;
+        return null;
+      },
+      tool_open: () => {
+        if (opt.openError) throw opt.openError;
+        return opt.toolResult ?? 'opened';
+      },
+      tool_website: () => {
+        if (opt.openError) throw opt.openError;
+        return null;
+      },
+      note_open: () => {
+        if (opt.openError) throw opt.openError;
+        return null;
+      },
       task_list: () => tasks,
       task_save: (args) => (saveOk(), tasks.push(args.task), null),
       artifact_list: () => [],

@@ -55,6 +55,9 @@ fn main() {
             "flow_back",
             "flow_cancel",
             "flow_finish",
+            "tool_open",
+            "tool_website",
+            "note_open",
         ]),
     ))
     .expect("failed to run tauri-build");

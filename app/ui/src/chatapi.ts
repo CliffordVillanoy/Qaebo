@@ -58,6 +58,8 @@ interface Shown {
   bare?: boolean;
   analysis?: boolean;
   refused?: boolean;
+  /** Handled by the app itself, such as opening a tool. */
+  local?: boolean;
 }
 
 /** The messages the model should see: user text and real answers, not dividers, cards, questions or status lines. */
@@ -65,7 +67,7 @@ export function turnsFrom(msgs: Shown[]): Turn[] {
   const turns: Turn[] = [];
   for (const m of msgs) {
     if (m.role === 'user') {
-      if (!m.refused) turns.push({ role: 'user', text: m.text }); // a refused request is never sent again
+      if (!m.refused && !m.local) turns.push({ role: 'user', text: m.text }); // a refused or app-handled request is never sent
     } else if (m.role === 'qaebo' && m.text && !m.card && !m.ticket && !m.question && !m.summary && !m.bare && !m.analysis) turns.push({ role: 'assistant', text: m.text });
   }
   return turns;

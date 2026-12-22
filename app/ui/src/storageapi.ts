@@ -78,6 +78,13 @@ export function makeSync<T extends { id: number }>(opts: { save: (r: T) => Promi
       known.clear();
       items.forEach((r) => known.set(r.id, key(r)));
     },
+    /** Whether something is not saved yet, for example after a failed save. */
+    dirty(items: T[]): boolean {
+      const ids = new Set(items.map((r) => r.id));
+      return items.some((r) => known.get(r.id) !== key(r)) || [...known.keys()].some((id) => !ids.has(id));
+    },
+    /** Resolves when the saves already asked for are done. */
+    settled: (): Promise<void> => chain,
     flush(items: T[]): Promise<void> {
       const snapshot = items.map((r) => [r, key(r)] as const);
       const ids = new Set(items.map((r) => r.id));
