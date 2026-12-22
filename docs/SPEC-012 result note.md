@@ -22,7 +22,7 @@ Model reply up to 24 KiB, 12 findings, 2 KiB per suggested snippet, loops up to 
 ## Scan and redaction limits
 
 - The scan matches patterns. It is not a parser, so determined obfuscation can pass it. The header tells the tester to review the script before running it.
-- Redaction can miss a credential passed by position (`login('bob', 'x')`) or filled into a selector that does not name it (`#pw`).
+- Redaction can miss a credential passed by position (`login('bob', 'x')`) or filled into a selector that does not name it (`#pw`). This gap is a v0.1 item.
 - Redaction applies to messages recognised as review requests. A script pasted without a review request is not redacted.
 - A pasted password stays in Recent chats as typed (noted for v0.1).
 - After an app restart, a script moved to another category and back to Test scripts is saved as `.ts`.
