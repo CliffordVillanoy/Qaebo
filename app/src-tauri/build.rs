@@ -50,6 +50,11 @@ fn main() {
             "chat_stop",
             "chat_health",
             "chat_restart",
+            "flow_start",
+            "flow_answer",
+            "flow_back",
+            "flow_cancel",
+            "flow_finish",
         ]),
     ))
     .expect("failed to run tauri-build");

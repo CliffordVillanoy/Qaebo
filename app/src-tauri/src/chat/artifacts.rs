@@ -82,6 +82,16 @@ impl Kind {
         }
     }
 
+    /// Everything the request needs to ask for this artifact.
+    pub fn structured(self) -> Structured {
+        Structured {
+            name: self.category(),
+            category: self.category(),
+            prompt: self.prompt(),
+            schema: self.schema(),
+        }
+    }
+
     /// The schema in words, for the system prompt.
     pub fn prompt(self) -> String {
         let shape = match self {
@@ -139,6 +149,15 @@ impl Kind {
         properties.insert("assumptions".into(), assumptions);
         json!({"type": "object", "properties": properties, "required": required, "additionalProperties": false})
     }
+}
+
+/// A structured request: the schema in words for the system prompt, the JSON schema for `response_format`,
+/// and the Artifacts category the result belongs to (also used by the guided flows of SPEC-010).
+pub struct Structured {
+    pub name: &'static str,
+    pub category: &'static str,
+    pub prompt: String,
+    pub schema: Value,
 }
 
 /// Picks the schema from what the user asked for, or `None` for an ordinary reply.
@@ -290,7 +309,7 @@ fn section(out: &mut String, heading: &str, items: &[String]) {
 
 /// One short line of plain text: control characters become spaces, a non-empty value is required,
 /// and `& < > [ ]` are escaped so the text can neither become HTML nor a Markdown link or image.
-fn one_line(text: &str) -> Result<String, Invalid> {
+pub(crate) fn one_line(text: &str) -> Result<String, Invalid> {
     let line = text
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })

@@ -197,6 +197,9 @@ fn chat(stream: &mut &TcpStream, body: &str) {
 const CASE: &str = r#"{"id":"TC-1","title":"Valid sign in","preconditions":"Account exists","steps":["Open the login page","Enter valid details","Press Sign in"],"expected_result":"The user is signed in","priority":"High","type":"Functional"}"#;
 const PLAN: &str = r#"{"objectives":["Check login works"],"scope":["Login page"],"risks":["Locked accounts"],"approach":["Manual checks first"],"environments":["Chrome on Windows 11"],"schedule":["About 3 hours"],"exit_criteria":["All must-do checks pass"],"assumptions":["You have about 3 hours"]}"#;
 const ANALYSIS: &str = r#"{"ambiguities":["What is a valid password?"],"gaps":["No lock-out rule"],"testability":["Clear for sign in"],"missing_acceptance_criteria":["Error wording"],"risks":["Session expiry"]}"#;
+const URGENT: &str = r#"{"summary":"A change to payments with limited time","impacted":["Checkout and payment","Receipts"],"items":[{"text":"Receipt shows the right total","mins":10,"risk":"medium"},{"text":"Pay with a valid card","mins":15,"risk":"high"},{"text":"Refund keeps the order status correct","mins":20,"risk":"low"},{"text":"No duplicate charge after a retry","mins":20,"risk":"high"},{"text":"Declined card shows a clear error","mins":10,"risk":"medium"},{"text":"Currency formatting on the summary","mins":5,"risk":"low"},{"text":"Pay with a saved card","mins":10,"risk":"high"},{"text":"Receipt email text","mins":5,"risk":"low"}],"not_covered":["Performance and load"]}"#;
+const BUG_SUMMARY: &str =
+    r#"{"summary":"Checkout – Pay button does nothing – on the second click"}"#;
 const STRATEGY: &str = r#"{"levels":["Unit","Integration","System"],"types":["Functional","Security"],"priorities":["Sign in first"],"entry_exit":["Build is deployed"],"tooling":["Playwright"],"risks":["Test data"]}"#;
 
 /// Canned structured output for the schema named in the system prompt, shaped by switches in the user text:
@@ -212,6 +215,10 @@ fn structured(system: &str, text: &str) -> Option<String> {
         ANALYSIS.to_string()
     } else if lower.contains("write the test strategy") {
         STRATEGY.to_string()
+    } else if lower.contains("rank the checks for an urgent change") {
+        URGENT.to_string()
+    } else if lower.contains("write the bug summary") {
+        BUG_SUMMARY.to_string()
     } else {
         return None;
     };
@@ -267,6 +274,48 @@ fn structured(system: &str, text: &str) -> Option<String> {
         json = json
             .replacen("No lock-out rule", r#"<script>alert(1)</script>"#, 1)
             .replacen("Sign in first", r#"[x](javascript:alert(1))"#, 1);
+    }
+    // Guided flows (SPEC-010). BADSUMMARY: a model line that breaks the summary rule.
+    if text.contains("BADSUMMARY") {
+        json = json.replacen(
+            "Checkout – Pay button does nothing – on the second click",
+            "Checkout broken because of the pay button",
+            1,
+        );
+    }
+    if text.contains("BADSCHEMA") {
+        json = json.replacen(
+            r#""summary":"A change to payments with limited time","#,
+            "",
+            1,
+        );
+        json = json.replacen(
+            r#""summary":"Checkout – Pay button does nothing – on the second click""#,
+            r#""extra":1"#,
+            1,
+        );
+    }
+    if text.contains("WRONGTYPE") {
+        json = json.replacen(r#""mins":15"#, r#""mins":"15""#, 1);
+    }
+    if text.contains("BADENUM") {
+        json = json.replacen(r#""risk":"high""#, r#""risk":"urgent""#, 1);
+    }
+    if text.contains("OVERSIZE") {
+        json = json.replacen(r#""mins":15"#, r#""mins":500"#, 1);
+    }
+    if text.contains("HOSTILE") {
+        json = json
+            .replacen(
+                "Pay with a valid card",
+                r#"<script>alert(1)</script> [click](http://evil)"#,
+                1,
+            )
+            .replacen(
+                "Checkout – Pay button does nothing",
+                r#"<b>Checkout</b> [x](http://evil) – Pay"#,
+                1,
+            );
     }
     if text.contains("TRUNCATED") {
         json.truncate(json.len() / 2);

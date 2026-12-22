@@ -1,5 +1,6 @@
 pub mod chat;
 pub mod download;
+pub mod flow;
 pub mod folder_commands;
 pub mod folders;
 pub mod machine;
@@ -15,6 +16,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use chat::commands::*;
+use flow::commands::*;
 use folder_commands::*;
 use manager::ModelManager;
 use model_commands::*;
@@ -124,6 +126,7 @@ pub fn run() {
         .manage(models)
         .manage(health)
         .manage(chat::engine::ChatEngine::default())
+        .manage(flow::FlowEngine::default())
         .manage(storage::commands::Storage::default())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
@@ -175,7 +178,12 @@ pub fn run() {
             chat_poll,
             chat_stop,
             chat_health,
-            chat_restart
+            chat_restart,
+            flow_start,
+            flow_answer,
+            flow_back,
+            flow_cancel,
+            flow_finish
         ])
         .setup(|app| {
             open_remembered_storage(app.handle());

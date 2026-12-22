@@ -16,6 +16,7 @@ import { brainState, brainDef, buildChangeBrain, buildFixBrain, buildDownload, b
 import { buildRestartScreen, buildBusy, buildRepairProgress, buildRepairResult, CHECK_COUNT } from './maintenance.js';
 import { NUDGES, ERRORS, BLOCKING, buildNudge, buildError } from './nudges.js';
 import type { Nudge } from './nudges.js';
+import { flowApi, type FlowView } from './flowapi.js';
 import { BUG_RE, BUG_COPY, bugQuestions, bugSummary, makeTicket, ticketText, buildTicket, type BugAnswers, type BugKey, type Ticket } from './bug.js';
 import { DATA_DIR } from './paths.js';
 import { api, errorCardFor, fraction } from './modelapi.js';
@@ -43,6 +44,8 @@ interface Msg {
 }
 interface Flow {
   kind: 'urgent' | 'bug';
+  /** Set when the core runs the flow (desktop app): it owns the questions and answers. */
+  view?: FlowView;
   step: number;
   answers: (string | undefined)[];
   bug: BugAnswers;
@@ -77,6 +80,8 @@ export class Chat {
   devRepairNeedsYou = false;
   dictation: Dictation = 'idle';
   private msgs: Msg[] = [];
+  private retryFlow = false; // the last live flow reply failed: Try again asks the core again
+  private lastKind: 'urgent' | 'bug' = 'urgent';
   private flow: Flow | null = null; // urgent-change or bug-ticket questions in progress
   private micAllowed = false;
   private timers: number[] = [];
@@ -300,6 +305,7 @@ export class Chat {
 
   newChat(): void {
     this.flow = null;
+    this.retryFlow = false;
     if (this.generating) this.finish(true);
     const prev = this.msgs;
     if (prev.length) {
@@ -329,6 +335,7 @@ export class Chat {
 
   private openRecent(i: number): void {
     this.flow = null;
+    this.retryFlow = false;
     if (this.generating) this.finish(true);
     const [item] = this.recents.splice(i, 1);
     if (this.msgs.length) this.recents.unshift({ id: this.openId, title: this.title(), when: copy.justNow, msgs: this.msgs });
@@ -464,6 +471,7 @@ export class Chat {
       const f = this.flow;
       const act = { next: (v: string | undefined) => this.nextQuestion(v), back: () => this.backQuestion() };
       if (f?.msg === m) {
+        if (f.view?.question) return h('div', { class: 'msg' }, h('div', { class: 'row qaebo' }, h('div', { class: 'qcol' }, buildQuestion(f, act, f.view.question, f.view.total))));
         if (f.kind === 'bug') {
           const list = bugQuestions(f.bug);
           return h('div', { class: 'msg' }, h('div', { class: 'row qaebo' }, h('div', { class: 'qcol' }, buildQuestion(f, act, list[f.step], list.length))));
@@ -1418,12 +1426,13 @@ export class Chat {
       this.capture(tn[1].toLowerCase() === 'task', tn[2]);
       return;
     }
+    this.retryFlow = false;
     if (BUG_RE.test(text)) {
       this.startFlow('bug', text);
       return;
     }
     if (this.mode === 'plan' && /urgent|hotfix|last[- ]minute|change/i.test(text)) {
-      this.startFlow('urgent');
+      this.startFlow('urgent', text);
       return;
     }
     this.generate(text);
@@ -1551,17 +1560,37 @@ export class Chat {
 
   // ---------- urgent-change flow (plan 7.4) ----------
   private startFlow(kind: 'urgent' | 'bug', topic = ''): void {
-    this.flow = { kind, step: 0, answers: [], bug: {}, topic, chosen: null, typed: '', msg: null };
+    const flow: Flow = { kind, step: 0, answers: [], bug: {}, topic, chosen: null, typed: '', msg: null };
+    this.flow = flow;
     this.mascot.set('thinking');
     this.generating = true;
     this.syncSend();
-    this.later(() => {
-      this.msgs.push({ role: 'qaebo', text: kind === 'bug' ? BUG_COPY.intro : URGENT_COPY.intro, bare: true });
-      this.mascot.set('idle');
-      this.generating = false;
-      this.ask();
-    }, 700);
+    if (flowApi.available) void this.openLiveFlow(flow);
+    else this.later(() => this.introduce(), 700);
     this.renderThread();
+  }
+
+  private introduce(): void {
+    const f = this.flow;
+    if (!f) return;
+    this.msgs.push({ role: 'qaebo', text: f.kind === 'bug' ? BUG_COPY.intro : URGENT_COPY.intro, bare: true });
+    this.mascot.set('idle');
+    this.generating = false;
+    this.ask();
+  }
+
+  /** Desktop app: the core keeps the questions and answers; the UI only draws the current view. */
+  private async openLiveFlow(flow: Flow): Promise<void> {
+    const started = await flowApi.start(flow.kind, flow.topic);
+    if (this.flow !== flow) return;
+    if (!started.ok) {
+      this.flow = null;
+      this.finish(true);
+      this.showError('brain');
+      return;
+    }
+    flow.view = started.value;
+    this.later(() => this.introduce(), 700);
   }
 
   private ask(): void {
@@ -1582,6 +1611,10 @@ export class Chat {
   private nextQuestion(value: string | undefined): void {
     const f = this.flow;
     if (!f?.msg) return;
+    if (f.view) {
+      void this.liveStep(f, flowApi.answer(value ?? null));
+      return;
+    }
     if (f.kind === 'bug') f.bug[bugQuestions(f.bug)[f.step].key] = value;
     else f.answers[f.step] = value;
     f.step += 1;
@@ -1609,6 +1642,10 @@ export class Chat {
   private backQuestion(): void {
     const f = this.flow;
     if (!f || f.step === 0) return;
+    if (f.view) {
+      void this.liveStep(f, flowApi.back());
+      return;
+    }
     f.step -= 1;
     const q = this.flowList(f)[f.step];
     const v = f.kind === 'bug' ? f.bug[(q as unknown as { key: BugKey }).key] : f.answers[f.step];
@@ -1618,6 +1655,107 @@ export class Chat {
     f.typed = v && i < 0 ? v : '';
     this.renderThread();
     this.focusQuestion();
+  }
+
+  /** Shows the view the core returned for Next, Skip or Back; after the last question the reply starts. */
+  private async liveStep(f: Flow, step: ReturnType<typeof flowApi.back>): Promise<void> {
+    const done = await step;
+    if (this.flow !== f || !f.msg) return;
+    if (!done.ok) {
+      this.flow = null;
+      this.finish(true);
+      this.showError('brain');
+      return;
+    }
+    const view = done.value;
+    f.view = view;
+    f.step = view.step;
+    const q = view.question;
+    const at = view.answer && q ? q.chips.indexOf(view.answer) : -1;
+    const other = q ? q.chips.indexOf('Other') : -1;
+    f.chosen = at >= 0 ? at : view.answer && other >= 0 ? other : null;
+    f.typed = view.answer && at < 0 ? view.answer : '';
+    if (!view.ready) {
+      this.renderThread();
+      this.focusQuestion();
+      return;
+    }
+    f.msg.question = false;
+    f.msg.summary = view.summary.map((a) => a ?? undefined);
+    this.flow = null;
+    this.renderThread();
+    void this.generateFlow(f.kind);
+  }
+
+  /** The reply for a finished flow: one structured result (card or ticket), all or nothing. */
+  private async generateFlow(kind: 'urgent' | 'bug'): Promise<void> {
+    this.lastKind = kind;
+    const msg: Msg = { role: 'qaebo', text: '', analysis: true };
+    this.msgs.push(msg);
+    this.retryFlow = true;
+    this.generating = true;
+    this.mascot.set(kind === 'bug' ? 'working' : 'planning');
+    this.renderThread();
+    this.syncSend();
+    this.thread.setAttribute('aria-busy', 'true');
+    this.later(() => {
+      msg.text = kind === 'bug' ? BUG_COPY.progress : URGENT_COPY.progress;
+      const live = this.thread.querySelector<HTMLElement>('[data-streaming]');
+      if (live) live.textContent = msg.text;
+    }, 1600);
+    let sent = await flowApi.finish();
+    for (let tries = 0; !sent.ok && sent.error.includes('starting') && tries < 360 && this.generating; tries++) {
+      await new Promise((resolve) => window.setTimeout(resolve, 500));
+      if (this.generating) sent = await flowApi.finish();
+    }
+    if (!this.generating) {
+      if (sent.ok) void chatApi.stop(sent.value);
+      return;
+    } // stopped before the reply started
+    if (!sent.ok) {
+      this.failFlow(msg, 'brain');
+      return;
+    }
+    const id = sent.value;
+    this.live = { id, end: null };
+    let text = '';
+    while (this.live?.id === id && !this.live.end) {
+      const polled = await chatApi.poll(id);
+      if (this.live?.id !== id) return;
+      if (!polled.ok) {
+        this.failFlow(msg, 'brain');
+        return;
+      }
+      text += polled.value.delta;
+      if (polled.value.error) {
+        this.failFlow(msg, polled.value.error);
+        return;
+      }
+      if (polled.value.end === 'stopped') return;
+      if (polled.value.end) {
+        this.live.end = polled.value.end;
+        break;
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, 50));
+    }
+    if (this.live?.id !== id) return;
+    try {
+      const parsed = JSON.parse(text);
+      msg.text = '';
+      if (kind === 'bug') msg.ticket = parsed as Ticket;
+      else msg.card = { ...(parsed as Card), open: { must: true, defer: false, plan: false } };
+    } catch {
+      this.failFlow(msg, 'format');
+      return;
+    }
+    this.retryFlow = false;
+    this.finish(false);
+  }
+
+  private failFlow(msg: Msg, code: string): void {
+    this.msgs = this.msgs.filter((m) => m !== msg);
+    this.finish(true);
+    this.showError(code === 'busy' ? 'brain' : code);
   }
 
   /** The old button is gone after a re-render: put focus on the new question so Esc and screen readers keep working. */
@@ -1633,6 +1771,7 @@ export class Chat {
       f.msg.text = copy.stopped;
     }
     this.flow = null;
+    if (f.view) void flowApi.cancel();
     this.mascot.set('idle');
     this.renderThread();
     this.syncSend();
@@ -2067,8 +2206,13 @@ export class Chat {
   }
 
   /** "Try again" on the format card: continue a stopped answer, or ask again when there is nothing to continue. */
+  private lastFlowKind(): 'urgent' | 'bug' {
+    return this.lastKind;
+  }
+
   private tryAgain(paused?: Msg): void {
-    if (paused) this.resume(paused);
+    if (this.retryFlow && !this.generating && flowApi.available) void this.generateFlow(this.lastFlowKind());
+    else if (paused) this.resume(paused);
     else if (chatApi.available && this.msgs[this.msgs.length - 1]?.role === 'user' && !this.generating) void this.generateLive();
   }
 
