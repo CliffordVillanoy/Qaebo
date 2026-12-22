@@ -11,6 +11,8 @@ export interface Poll {
   kind?: string | null;
   /** A test-data note, or the refusal wording with the "refused" error. */
   note?: string | null;
+  /** Extension of a generated script. */
+  ext?: string | null;
 }
 
 export interface IpcOptions {

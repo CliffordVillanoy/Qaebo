@@ -8,6 +8,7 @@ pub mod manager;
 pub mod model_commands;
 pub mod models;
 pub mod policy;
+pub mod scripts;
 pub mod sidecar;
 pub mod sidecar_path;
 pub mod spike;

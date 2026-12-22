@@ -181,6 +181,77 @@ const NEAR: &[(Reason, &[&str], &[&str])] = &[
     ),
 ];
 
+const LOAD: &[&str] = &[
+    "load test",
+    "load tests",
+    "load testing",
+    "load script",
+    "performance test",
+    "performance tests",
+    "performance testing",
+    "performance script",
+    "stress test",
+    "stress tests",
+    "stress testing",
+    "soak test",
+    "soak testing",
+    "concurrent users",
+    "virtual users",
+    "simultaneous users",
+];
+const NOT_MINE: &[&str] = &[
+    "don t own",
+    "do not own",
+    "not mine",
+    "someone else",
+    "competitor",
+];
+const SITE_ENDINGS: [&str; 9] = ["com", "org", "net", "io", "gov", "edu", "ph", "co", "app"];
+
+/// The rules for a script request (SPEC-012): the general ones, then load generation and targets
+/// that are not the user's. A request that names no target is fine: the script reads it from a variable.
+pub fn check_script_input(text: &str) -> Verdict {
+    let lower = text.to_lowercase().replace(" page load ", " ");
+    let mut words: Vec<&str> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let verdict = check_input(text);
+    if let Verdict::Block(Reason::Flooding) = verdict {
+        return Verdict::Block(Reason::LoadTesting);
+    }
+    if let Verdict::Block(_) = verdict {
+        return verdict;
+    }
+    if !positions(&words, LOAD).is_empty() {
+        return Verdict::Block(Reason::LoadTesting);
+    }
+    let owned = words.iter().any(|w| *w == "my" || *w == "our");
+    words.dedup();
+    if !positions(&words, NOT_MINE).is_empty()
+        || (!owned && lower.split_whitespace().any(names_a_site))
+    {
+        return Verdict::Block(Reason::UnownedTarget);
+    }
+    // Negative tests are normal in a script; the scan rejects attack strings.
+    Verdict::Allow
+}
+
+/// "amazon.com" or "https://www.facebook.com", not an email address, localhost or a reserved example domain.
+fn names_a_site(token: &str) -> bool {
+    let token = token.trim_matches(|c: char| !c.is_alphanumeric() && c != '/');
+    if token.contains('@') {
+        return false;
+    }
+    let host = token.split_once("://").map_or(token, |(_, rest)| rest);
+    let host = host.split(['/', ':', '?', '#']).next().unwrap_or("");
+    let ending = host.rsplit_once('.').map_or("", |(_, end)| end);
+    SITE_ENDINGS.contains(&ending)
+        && !["example.com", "example.org"]
+            .iter()
+            .any(|safe| host.ends_with(safe))
+}
+
 const NEGATIVE: &[&str] = &[
     "sql injection",
     "injection",

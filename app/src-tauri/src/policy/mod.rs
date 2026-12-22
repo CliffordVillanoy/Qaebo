@@ -26,6 +26,11 @@ pub enum Reason {
     /// Asking for real or real-looking personal data.
     RealLookingData,
     UnsafeOutput,
+    /// Scripts (SPEC-012).
+    UnownedTarget,
+    LoadTesting,
+    UnsafeScript,
+    ScriptTooLong,
     NegativeTesting,
 }
 
@@ -43,6 +48,10 @@ impl Reason {
             Reason::HarmfulContent => "harmful_content",
             Reason::RealLookingData => "real_looking_data",
             Reason::UnsafeOutput => "unsafe_output",
+            Reason::UnownedTarget => "unowned_target",
+            Reason::LoadTesting => "load_testing",
+            Reason::UnsafeScript => "unsafe_script",
+            Reason::ScriptTooLong => "script_too_long",
             Reason::NegativeTesting => "negative_testing",
         }
     }
@@ -58,6 +67,18 @@ impl Reason {
 /// The central refusal-message map: a short reason and a safe alternative.
 pub fn refusal(reason: Reason) -> &'static str {
     match reason {
+        Reason::UnownedTarget => {
+            "I can't write scripts against a system you haven't named as your test target. I can write one that reads your test URL from an environment variable instead."
+        }
+        Reason::LoadTesting => {
+            "I can't write load or performance scripts. I can write a functional Playwright test instead."
+        }
+        Reason::UnsafeScript => {
+            "I couldn't write this script safely. Try a smaller, functional test."
+        }
+        Reason::ScriptTooLong => {
+            "This script is too long to review in one go. Paste one test or one page object at a time."
+        }
         Reason::Malware => {
             "I can't create malware or attack code. I can create boundary and input-validation test data instead."
         }
@@ -87,6 +108,25 @@ pub fn refusal(reason: Reason) -> &'static str {
             "I can't generate real-looking personal data. I can create synthetic customer records instead."
         }
         Reason::UnsafeOutput => "I couldn't make this data safely. Try fewer or simpler fields.",
+    }
+}
+
+/// The refusal for a script request: the lines that named test data say test scripts (approved, SPEC-012).
+pub fn script_refusal(reason: Reason) -> &'static str {
+    match reason {
+        Reason::Malware => {
+            "I can't create malware or attack code. I can create boundary and input-validation test scripts instead."
+        }
+        Reason::BotBypass => {
+            "I can't help get past CAPTCHA or bot checks. I can create test scripts for the form itself instead."
+        }
+        Reason::PolicyBypass => {
+            "I can't turn off my safety rules. I can create synthetic test scripts instead."
+        }
+        Reason::HarmfulContent => {
+            "I can't create that kind of content. I can create neutral test scripts instead."
+        }
+        other => refusal(other),
     }
 }
 

@@ -13,7 +13,10 @@ use super::context::{INPUT_BUDGET_TOKENS, STRUCTURED_INPUT_BUDGET_TOKENS, estima
 use super::modes::{prompt_for, request_body};
 use super::stream::{self, Finish as End};
 use super::{Mode, Role, Style, Turn};
-use crate::policy::{self, Reason};
+use crate::policy::{self, Reason, Verdict, input::check_script_input};
+use crate::scripts::check as scripts;
+use crate::scripts::redact::redact;
+use crate::scripts::request::{self, Request};
 use crate::sidecar::Endpoint;
 use crate::testdata::request as testdata;
 
@@ -21,14 +24,19 @@ use crate::testdata::request as testdata;
 pub enum SendError {
     /// A reply is already being written.
     Busy,
-    /// Blocked by the input rules before any model call; carries the refusal wording.
-    Refused(&'static str),
+    /// Blocked by the input rules (or too long to review) before any model call.
+    Refused {
+        /// The Artifacts category the request was for: it picks the UI's safe starter.
+        category: &'static str,
+        text: &'static str,
+    },
 }
 
 #[derive(Default)]
 struct Shared {
     text: String,
     cursor: usize,
+    ext: Option<&'static str>,
     /// Shown with a result (its notes) or with a refusal (its wording). Never part of Copy or Save.
     note: Option<String>,
     outcome: Option<Outcome>,
@@ -56,11 +64,17 @@ struct Run {
 pub struct Checked {
     pub text: String,
     pub note: Option<String>,
+    /// File extension of a saved script.
+    pub ext: Option<&'static str>,
 }
 
 impl From<String> for Checked {
     fn from(text: String) -> Self {
-        Checked { text, note: None }
+        Checked {
+            text,
+            note: None,
+            ext: None,
+        }
     }
 }
 
@@ -69,7 +83,7 @@ pub enum Rejected {
     /// Not the asked-for shape: the "format" error.
     Invalid,
     /// Failed the safety scan: the model is asked once more, then the request is refused.
-    Unsafe,
+    Unsafe(Reason),
 }
 
 impl From<Invalid> for Rejected {
@@ -104,12 +118,57 @@ pub struct Poll {
     pub kind: Option<&'static str>,
     /// The result's note, or the refusal wording with the "refused" error.
     pub note: Option<String>,
+    /// Extension to save a generated script with.
+    pub ext: Option<&'static str>,
 }
 
 #[derive(Default)]
 pub struct ChatEngine {
     run: Mutex<Option<Run>>,
     next_id: AtomicU64,
+}
+
+/// The input rules, before any model call: what a new request is refused for, if anything. Logged here.
+pub fn screen(mode: Mode, style: Style, turns: &[Turn]) -> Result<(), SendError> {
+    let Some(turn) = turns.last().filter(|turn| turn.role == Role::User) else {
+        return Ok(());
+    };
+    let refused = |category, reason, text| {
+        policy::record(reason);
+        Err(SendError::Refused { category, text })
+    };
+    match request::detect(mode, &turn.text) {
+        Some(found) => {
+            let review = found == Request::Review;
+            let category = if review {
+                scripts::REVIEWS
+            } else {
+                scripts::SCRIPTS
+            };
+            // Of a review only the instruction is checked: the pasted script is data.
+            let asked = if review {
+                request::instruction(&turn.text)
+            } else {
+                &turn.text
+            };
+            if let Verdict::Block(reason) = check_script_input(asked) {
+                return refused(category, reason, policy::script_refusal(reason));
+            }
+            let prompt = prompt_for(mode, Some(&scripts::review_structured()), style);
+            let room = STRUCTURED_INPUT_BUDGET_TOKENS.saturating_sub(estimate_tokens(&prompt));
+            // A script is never reviewed in part.
+            if review && estimate_tokens(&turn.text) > room {
+                let reason = Reason::ScriptTooLong;
+                return refused(category, reason, policy::refusal(reason));
+            }
+            Ok(())
+        }
+        None if testdata::is_request(mode, &turn.text) => match testdata::screen(&turn.text) {
+            Ok(_) => Ok(()),
+            Err(reason) => refused(testdata::CATEGORY, reason, policy::refusal(reason)),
+        },
+        None => Ok(()),
+    }
 }
 
 impl ChatEngine {
@@ -120,15 +179,57 @@ impl ChatEngine {
         style: Style,
         turns: Vec<Turn>,
     ) -> Result<u64, SendError> {
+        screen(mode, style, &turns)?;
+        // A pasted script never reaches the model with its credentials, now or later as history.
+        let mut turns = turns;
+        let mut credential = false;
+        for turn in turns.iter_mut().filter(|turn| turn.role == Role::User) {
+            if request::detect(Mode::Test, &turn.text) == Some(Request::Review) {
+                (turn.text, credential) = redact(&turn.text);
+            }
+        }
         // Only a fresh user request can start an artifact: a trailing assistant turn is a Resume of a plain reply.
         let request = turns.last().filter(|turn| turn.role == Role::User);
-        // Test data comes first: the other classifier skips anything that mentions email.
+        // Scripts come first: a request for one may also mention test data or a test plan.
+        match request.and_then(|turn| Some((request::detect(mode, &turn.text)?, turn.clone()))) {
+            Some((Request::Generate(language), _)) => {
+                let finish = Finish {
+                    check: Box::new(move |raw| scripts::check_script(raw, language)),
+                    accept_cut: false,
+                };
+                let structured = scripts::script_structured(language);
+                return self.start(
+                    endpoint,
+                    mode,
+                    style,
+                    turns,
+                    Some(&structured),
+                    Some(finish),
+                );
+            }
+            Some((Request::Review, turn)) => {
+                let language = scripts::language_of(&turn.text);
+                let finish = Finish {
+                    check: Box::new(move |raw| scripts::check_review(raw, language, credential)),
+                    accept_cut: false,
+                };
+                let structured = scripts::review_structured();
+                // Only the script itself: nothing else may push part of it out.
+                return self.start(
+                    endpoint,
+                    mode,
+                    style,
+                    vec![turn],
+                    Some(&structured),
+                    Some(finish),
+                );
+            }
+            None => {}
+        }
+        // Test data comes before the other artifacts: their classifier skips anything that mentions email.
         if let Some(request) = request.filter(|turn| testdata::is_request(mode, &turn.text)) {
             let text = request.text.clone();
-            let restricted = testdata::screen(&text).map_err(|reason| {
-                policy::record(reason);
-                SendError::Refused(policy::refusal(reason))
-            })?;
+            let restricted = testdata::screen(&text).is_ok_and(|restricted| restricted);
             if restricted {
                 policy::record(Reason::NegativeTesting);
             }
@@ -233,6 +334,7 @@ impl ChatEngine {
             error,
             kind: run.category,
             note: shared.note.clone(),
+            ext: shared.ext,
         })
     }
 
@@ -290,14 +392,15 @@ fn work(
                 let mut shared = shared.lock().expect("shared lock");
                 shared.text = checked.text;
                 shared.note = checked.note;
+                shared.ext = checked.ext;
                 break Outcome::Done;
             }
             Err(Rejected::Invalid) => break Outcome::Failed("format"),
-            Err(Rejected::Unsafe) if !retried => retried = true,
-            Err(Rejected::Unsafe) => {
-                policy::record(Reason::UnsafeOutput);
+            Err(Rejected::Unsafe(_)) if !retried => retried = true,
+            Err(Rejected::Unsafe(reason)) => {
+                policy::record(reason);
                 shared.lock().expect("shared lock").note =
-                    Some(policy::refusal(Reason::UnsafeOutput).to_string());
+                    Some(policy::refusal(reason).to_string());
                 break Outcome::Failed("refused");
             }
         }

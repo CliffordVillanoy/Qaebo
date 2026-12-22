@@ -79,6 +79,16 @@ pub fn extension_of(category: &str, body: &str) -> &'static str {
     }
 }
 
+/// A test script keeps the extension of its language, from a fixed list.
+pub fn extension_for_artifact(category: &str, body: &str, language: Option<&str>) -> &'static str {
+    const SCRIPTS: [&str; 5] = ["ts", "js", "py", "java", "cs"];
+    let chosen = language.and_then(|ext| SCRIPTS.into_iter().find(|known| *known == ext));
+    match chosen {
+        Some(ext) if category == "Test scripts" => ext,
+        _ => extension_of(category, body),
+    }
+}
+
 /// Resolves a relative path inside `base`. Rejects absolute, drive, UNC, `..`, stream (`:`), reserved and empty parts.
 /// The result is checked lexically and, when it exists, through links as well.
 pub fn confine(base: &Path, relative: &str) -> Result<PathBuf> {

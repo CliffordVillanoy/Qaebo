@@ -19,6 +19,8 @@ export interface Poll {
   kind: string | null;
   /** The note under a test-data result, or the refusal wording with the 'refused' error (SPEC-011). */
   note: string | null;
+  /** Extension a generated script is saved with (SPEC-012). */
+  ext: string | null;
 }
 export type Health = 'ok' | 'recovering' | 'down';
 

@@ -46,6 +46,8 @@ export interface Artifact {
   prompt: string;
   body: string;
   state: 'active' | 'archived' | 'trash';
+  /** Language extension of a new test script; the core keeps it in the file name. */
+  ext?: string;
 }
 
 const t0 = Date.now();
@@ -146,7 +148,7 @@ export const count = (cat: string) => store.filter((a) => a.cat === cat && a.sta
 export const stateCount = (s: Artifact['state']) => store.filter((a) => a.state === s).length;
 export const find = (id: number) => store.find((a) => a.id === id);
 
-export function addArtifact(d: { title: string; cat: string; mode: string; prompt: string; body: string }): Artifact {
+export function addArtifact(d: { title: string; cat: string; mode: string; prompt: string; body: string; ext?: string }): Artifact {
   const a: Artifact = { ...d, id: seq++, model: 'Bundled model', when: `Today ${new Date().toTimeString().slice(0, 5)}`, order: Date.now(), state: 'active' };
   store.unshift(a);
   syncArtifacts();

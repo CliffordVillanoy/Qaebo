@@ -36,6 +36,9 @@ pub struct Artifact {
     pub body: String,
     /// "active", "archived" or "trash".
     pub state: String,
+    /// Language extension of a new test script; not stored, the file name keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ext: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -188,6 +191,7 @@ impl Store {
             statement
                 .query_map([], |row| {
                     let artifact = Artifact {
+                        ext: None,
                         id: row.get(0)?,
                         title: row.get(1)?,
                         cat: row.get(2)?,
@@ -231,7 +235,7 @@ impl Store {
                 "{dir}/{}-{}.{}",
                 a.id,
                 files::slug(&a.title),
-                files::extension_of(&a.cat, &a.body)
+                files::extension_for_artifact(&a.cat, &a.body, a.ext.as_deref())
             ),
         };
         let path = files::confine(&self.artifacts_dir(), &rel)?;

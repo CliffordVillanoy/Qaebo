@@ -18,6 +18,7 @@ fn dir(name: &str) -> PathBuf {
 
 fn artifact(id: i64, title: &str, cat: &str, body: &str) -> Artifact {
     Artifact {
+        ext: None,
         id,
         title: title.into(),
         cat: cat.into(),
@@ -591,4 +592,22 @@ fn a_rendered_structured_result_is_saved_under_its_category() {
     ] {
         assert!(cats.iter().any(|c| c == kind.category()));
     }
+}
+
+#[test]
+fn a_test_script_is_saved_with_the_extension_of_its_language() {
+    let root = dir("script-ext");
+    let store = Store::open(&root).unwrap();
+    let mut a = artifact(1, "Login", "Test scripts", "# x");
+    a.ext = Some("py".into());
+    store.artifact_save(&a).unwrap();
+    assert!(root.join("artifacts/Test scripts/1-login.py").exists());
+    let mut b = artifact(2, "Other", "Test scripts", "x");
+    b.ext = Some("exe".into());
+    store.artifact_save(&b).unwrap();
+    assert!(root.join("artifacts/Test scripts/2-other.ts").exists());
+    let mut c = artifact(3, "Plan", "Test plans", "x");
+    c.ext = Some("py".into());
+    store.artifact_save(&c).unwrap();
+    assert!(root.join("artifacts/Test plans/3-plan.md").exists());
 }
